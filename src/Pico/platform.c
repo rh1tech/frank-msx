@@ -774,6 +774,7 @@ static void poll_inputs(void) {
     /* a tapped key (platform_key_tap) let go after three frames */
     if (s_tap_frames && !--s_tap_frames) handle_key_event(false, s_tap_hid);
     frank_input_poll();
+    msx_settings_dvi_check();   /* DEL at power-on: the sound off HDMI */
     frank_key_t ev;
     while (frank_input_key(&ev))
         handle_key_event(ev.down, ev.key);

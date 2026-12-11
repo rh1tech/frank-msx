@@ -24,6 +24,7 @@
 #include "hardware/clocks.h"
 #include "hardware/vreg.h"
 #include "frank/audio.h"
+#include "frank/video.h"
 #include "frank/clocks.h"
 #include "frank/platform.h"
 
@@ -41,7 +42,7 @@ msx_settings_t g_settings = {
     .joy2         = 1,                 /* Joystick */
     .scanlines    = MSX_SCAN_OFF,
     .color        = MSX_COLOR_NORMAL,
-    .audio_mode   = MSX_AUDIO_HDMI,    /* AUTO where there is no HDMI sound */
+    .audio_mode   = MSX_AUDIO_AUTO,    /* the board's DAC: the picture plain DVI, which every monitor shows */
     .volume       = 16,
     .frameskip    = 0,
     .all_sprites  = 0,
@@ -110,7 +111,7 @@ static int  audio_started = -1;   /* the frank_audio output playing */
 
 bool msx_settings_audio_start(void) {
     if (!audio_available(g_settings.audio_mode))
-        g_settings.audio_mode = audio_available(MSX_AUDIO_HDMI) ? MSX_AUDIO_HDMI : MSX_AUDIO_AUTO;
+        g_settings.audio_mode = MSX_AUDIO_AUTO;
     audio_started = frank_audio_init(AUDIO_OUT[g_settings.audio_mode], 44100);
     frank_audio_set_volume(16u - g_settings.volume);
     return audio_started >= 0;
@@ -121,6 +122,20 @@ static void audio_switch(void) {
     int out = frank_audio_switch(AUDIO_OUT[g_settings.audio_mode], 44100);
     if (out >= 0) audio_started = out;
     frank_audio_set_volume(16u - g_settings.volume);
+}
+
+/* DEL held at power-on (frank-sdk: plain DVI this boot, no HDMI sound): a
+ * saved HDMI sound back to Auto, now and saved, so the next boots start in
+ * DVI too */
+void msx_settings_dvi_check(void) {
+    static bool done;
+    if (done || !frank_video_dvi_forced()) return;
+    done = true;
+    if (g_settings.audio_mode != MSX_AUDIO_HDMI) return;
+    g_settings.audio_mode = MSX_AUDIO_AUTO;
+    audio_switch();
+    msx_settings_save();
+    printf("msx: DEL at power-on: the sound on Auto, saved\n");
 }
 
 const char *msx_settings_audio_name(void) {
@@ -242,7 +257,7 @@ static void clamp_to_hardware(void) {
     /* An msx.ini written by another board's build on a shared SD card may
      * name an output this one lacks */
     if (!audio_available(g_settings.audio_mode))
-        g_settings.audio_mode = audio_available(MSX_AUDIO_HDMI) ? MSX_AUDIO_HDMI : MSX_AUDIO_AUTO;
+        g_settings.audio_mode = MSX_AUDIO_AUTO;
     if (g_settings.volume > 16) g_settings.volume = 16;
     if (psram_present()) return;
     g_settings.model = 0;
