@@ -28,7 +28,7 @@
 /* Route disk-image buffers to PSRAM — a single 720 kB MSX disk does not
  * fit in the 520 kB SRAM heap on RP2350. */
 #ifdef FRANK_MSX_PSRAM
-#include "psram_allocator.h"
+#include "msx_psram.h"
 #define malloc(sz)  psram_malloc(sz)
 #define free(p)     psram_free(p)
 #endif

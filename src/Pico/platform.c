@@ -11,13 +11,13 @@
  *
  * Responsibilities:
  *   - InitMachine / TrashMachine lifecycle
- *   - Framebuffer + palette plumbing via the HDMI driver
- *   - Joystick()/Keyboard()/Mouse() hooks mapped to PS/2 + NES pad
- *   - PutImage() — swap display buffers
- *   - SetColor() — push palette entries into the HDMI driver
- *   - Stubs for EMULib's audio backend (InitAudio/TrashAudio/WriteAudio/
- *     GetFreeAudio/PauseAudio/SetSyncTimer) that integrate with our I2S
- *     driver on core 1.
+ *   - Framebuffer + palette plumbing via msx_video.c (frank-sdk video)
+ *   - Joystick()/Keyboard()/Mouse() hooks on frank-sdk input (USB, PS/2,
+ *     NES pads)
+ *   - PutImage() — hand the finished frame to the output
+ *   - SetColor() — palette entries
+ *   - EMULib's audio backend (InitAudio/TrashAudio/WriteAudio/
+ *     GetFreeAudio/PauseAudio/SetSyncTimer) on frank-sdk audio
  *
  * RefreshLine[] screen-mode handlers live in CommonMux.h. We include it
  * here so the per-depth refresh routines get compiled into this TU;
@@ -32,21 +32,17 @@
 
 #include "pico/stdlib.h"
 #include "pico/time.h"
-#include "pico/sync.h"
+#include "hardware/clocks.h"
 
-#include "board_config.h"
-#include "HDMI.h"
-#ifndef HDMI_HSTX
-#include "audio.h"
-#endif
+#include "frank/audio.h"
+#include "frank/input.h"
+#include "frank/platform.h"
 
-#include "ps2kbd_wrapper.h"
-#include "usbhid_wrapper.h"
-#include "nespad/nespad.h"
-
+#include "msx_platform.h"
 #include "msx_ui.h"
 #include "msx_settings.h"
 #include "msx_tape.h"
+#include "msx_video.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -65,10 +61,6 @@ static pixel *WBuf;            /* WideScreen backing   (from Wide.h)   */
 static unsigned int XPal[80];  /* Current palette (indexes into HW palette) */
 static unsigned int BPal[256]; /* SCREEN8 palette */
 static unsigned int XPal0;     /* Background color entry (transparent) */
-
-/* SCREEN[] / current_buffer live in main.c */
-extern uint8_t *SCREEN[2];
-extern volatile uint32_t current_buffer;
 
 volatile byte XKeyState[20];   /* Extended keyboard state */
 
@@ -145,8 +137,7 @@ void SetVideo(Image *Img, int X, int Y, int W, int H) {
 }
 
 int ShowVideo(void) {
-    /* Nothing to do: HDMI.c scans `SCREEN[!current_buffer]` directly.
-     * PutImage() already updated the buffer pointer. */
+    /* Nothing to do: PutImage() hands every frame to msx_video.c. */
     return 1;
 }
 
@@ -204,7 +195,7 @@ static void pal_push(uint8_t idx, uint8_t R, uint8_t G, uint8_t B) {
     s_raw_rgb[idx][1] = G;
     s_raw_rgb[idx][2] = B;
     s_pal_valid[idx]  = 1;
-    graphics_set_palette(idx, filter_rgb(R, G, B));
+    msx_video_set_rgb(idx, filter_rgb(R, G, B));
 }
 
 void SetPalette(pixel N, unsigned char R, unsigned char G, unsigned char B) {
@@ -217,7 +208,7 @@ void platform_repaint_palette(uint8_t color_filter) {
     s_color_filter = color_filter;
     for (int i = 0; i < 256; ++i) {
         if (s_pal_valid[i])
-            graphics_set_palette((uint8_t)i,
+            msx_video_set_rgb((uint8_t)i,
                 filter_rgb(s_raw_rgb[i][0], s_raw_rgb[i][1], s_raw_rgb[i][2]));
     }
 }
@@ -230,7 +221,7 @@ static uint8_t s_pal_cursor = 16;
 
 static unsigned int alloc_palette_entry(unsigned char R, unsigned char G, unsigned char B) {
     uint8_t idx = s_pal_cursor++;
-    if (s_pal_cursor >= 240) s_pal_cursor = 16;  /* 250-253 reserved for HDMI sync */
+    if (s_pal_cursor >= MSX_UI_PAL) s_pal_cursor = 16;  /* 240.. are the menus' */
     pal_push(idx, R, G, B);
     return idx;
 }
@@ -243,8 +234,7 @@ unsigned int X11GetColor(unsigned char R, unsigned char G, unsigned char B) {
  * SetColor() — called by MSX.c to define 16-color palette
  * ================================================================== */
 void SetColor(byte N, byte R, byte G, byte B) {
-    /* Fixed-slot palette: entry 0..15 = MSX palette. Sync entries are
-     * reserved above 250. */
+    /* Fixed-slot palette: entry 0..15 = MSX palette. */
     uint8_t idx = N;
     pal_push(idx, R, G, B);
     if (N == 0)      XPal0 = idx;
@@ -291,17 +281,21 @@ int SyncTimerReady(void) { return time_us_64() >= g_next_frame_us; }
 void SetEffects(unsigned int effects) { UseEffects = effects; }
 
 /* ==================================================================
- * Audio backend stubs (EMULib Sound.c hooks)
+ * Audio backend (EMULib Sound.c hooks) on frank-sdk audio.
  *
- * For the first-boot path we don't actually route audio to I2S yet; we
- * advertise a 22kHz sink that silently absorbs samples. Later commits
- * can wire audio_mix → Core 1 I2S.
+ * fMSX mixes mono at UseSound = 22050 Hz; frank-sdk plays 16-bit stereo
+ * at 44100 Hz (HDMI sound runs at 44.1 kHz only), so every sample goes
+ * out twice, the second one halfway to the next sample.
  * ================================================================== */
-#define AUDIO_BUF_FRAMES  (22050 / 60)   /* 367 */
+#define AUDIO_OUT_RATE  44100
+#ifdef FRANK_AUDIO_RING
+#define FRANK_MSX_AUDIO_RING FRANK_AUDIO_RING
+#else
+#define FRANK_MSX_AUDIO_RING 2048   /* frank-sdk's default */
+#endif
 static unsigned audio_rate_hz = 0;
-
-extern unsigned audio_ring_free(void);
-#define AUDIO_RING_FRAMES_TOTAL  4096u   /* mirrors main.c AUDIO_RING_FRAMES */
+static int16_t  audio_last;
+static uint32_t audio_written, audio_dropped, audio_peak;
 
 unsigned int InitAudio(unsigned int Rate, unsigned int Latency) {
     (void)Latency;
@@ -311,54 +305,75 @@ unsigned int InitAudio(unsigned int Rate, unsigned int Latency) {
 
 void TrashAudio(void) { audio_rate_hz = 0; }
 
-unsigned int GetFreeAudio(void)  { return audio_ring_free(); }
-unsigned int GetTotalAudio(void) { return AUDIO_RING_FRAMES_TOTAL; }
-
-/* Core-0 → Core-1 audio ring defined in main.c. */
-extern unsigned audio_ring_push_mono(const int16_t *samples, unsigned count);
-extern unsigned audio_ring_free(void);
-
-extern void audio_dispatch_push_samples(const int16_t *buf, int count);
+unsigned int GetFreeAudio(void)  { return frank_audio_free() / 2; }
+unsigned int GetTotalAudio(void) { return FRANK_MSX_AUDIO_RING / 2; }
 
 unsigned int WriteAudio(sample *Data, unsigned int Length) {
     if (!Data || !Length) return 0;
-    /* All routing lives in main.c's dispatcher. Picks HDMI / I2S / PWM
-     * / Disabled based on g_settings.audio_mode. */
-    audio_dispatch_push_samples((const int16_t *)Data, (int)Length);
-    return Length;
+    const bool mute = g_settings.audio_mode == MSX_AUDIO_DISABLED;
+    uint32_t frames[128];
+    unsigned done = 0;
+    while (done < Length) {
+        unsigned n = Length - done;
+        if (n > 64) n = 64;
+        for (unsigned i = 0; i < n; i++) {
+            const int16_t s = mute ? 0 : Data[done + i];
+            const uint32_t a = (uint32_t)(s < 0 ? -s : s);
+            if (a > audio_peak) audio_peak = a;
+            const int16_t mid = (int16_t)(((int)audio_last + s) >> 1);
+            audio_last = s;
+            frames[2 * i]     = (uint32_t)(uint16_t)mid << 16 | (uint16_t)mid;
+            frames[2 * i + 1] = (uint32_t)(uint16_t)s << 16 | (uint16_t)s;
+        }
+        unsigned put = frank_audio_write(frames, 2 * n);
+        done += put / 2;
+        audio_written += put;
+        if (put < 2 * n) break;   /* full: drop the rest, as the old ring did */
+    }
+    audio_dropped += Length - done;
+    return done;
+}
+
+/* "~C msx-audio~": what reached the output */
+void platform_audio_report(void) {
+    printf("msx: audio %s, written=%lu frames dropped=%lu samples consumed=%lu free=%u peak=%lu\n",
+           frank_audio_name(), (unsigned long)audio_written, (unsigned long)audio_dropped,
+           (unsigned long)frank_audio_consumed(), frank_audio_free(), (unsigned long)audio_peak);
+    audio_peak = 0;
 }
 
 int PauseAudio(int Switch) { (void)Switch; return 0; }
 
 /* ==================================================================
- * Keyboard input: PS/2 Set-2 scancodes → MSX key matrix
+ * Keyboard input: HID usage codes (frank-sdk: USB and PS/2 alike) →
+ * MSX key matrix
  *
- * The ps2 wrapper we inherited emits Duke3D-style scancodes. We map
- * those directly to MSX KBD_* constants (defined in MSX.h) using the
- * KBD_SET/RES helpers, bypassing the X11-flavoured HandleKeys() path
- * from Unix.c.
+ * We map them directly to MSX KBD_* constants (defined in MSX.h) using
+ * the KBD_SET/RES helpers, bypassing the X11-flavoured HandleKeys() path
+ * from Unix.c. The PSC_* names are the keys' HID usage codes.
  * ================================================================== */
 
-/* Duke scancode values (mirror ps2kbd_wrapper.c) */
 enum {
-    PSC_Escape=0x01, PSC_1=0x02, PSC_2=0x03, PSC_3=0x04, PSC_4=0x05, PSC_5=0x06,
-    PSC_6=0x07, PSC_7=0x08, PSC_8=0x09, PSC_9=0x0A, PSC_0=0x0B, PSC_Minus=0x0C,
-    PSC_Equals=0x0D, PSC_BackSpace=0x0E, PSC_Tab=0x0F,
-    PSC_Q=0x10, PSC_W=0x11, PSC_E=0x12, PSC_R=0x13, PSC_T=0x14, PSC_Y=0x15,
-    PSC_U=0x16, PSC_I=0x17, PSC_O=0x18, PSC_P=0x19, PSC_LBr=0x1A, PSC_RBr=0x1B,
-    PSC_Return=0x1C, PSC_LCtrl=0x1D, PSC_A=0x1E, PSC_S=0x1F, PSC_D=0x20,
-    PSC_F=0x21, PSC_G=0x22, PSC_H=0x23, PSC_J=0x24, PSC_K=0x25, PSC_L=0x26,
-    PSC_Semi=0x27, PSC_Quote=0x28, PSC_Tilde=0x29, PSC_LShift=0x2A,
-    PSC_BkSlash=0x2B, PSC_Z=0x2C, PSC_X=0x2D, PSC_C=0x2E, PSC_V=0x2F,
-    PSC_B=0x30, PSC_N=0x31, PSC_M=0x32, PSC_Comma=0x33, PSC_Period=0x34,
-    PSC_Slash=0x35, PSC_RShift=0x36, PSC_LAlt=0x38, PSC_Space=0x39,
-    PSC_CapsLk=0x3A,
-    PSC_F1=0x3B, PSC_F2=0x3C, PSC_F3=0x3D, PSC_F4=0x3E, PSC_F5=0x3F,
-    PSC_F6=0x40, PSC_F7=0x41, PSC_F8=0x42, PSC_F9=0x43, PSC_F10=0x44,
-    PSC_F11=0x57, PSC_F12=0x58,
-    PSC_UpA=0x5A, PSC_Insert=0x5E, PSC_Delete=0x5F,
-    PSC_Home=0x61, PSC_End=0x62, PSC_PgUp=0x63, PSC_PgDn=0x64,
-    PSC_RAlt=0x65, PSC_RCtrl=0x66, PSC_DownA=0x6A, PSC_LeftA=0x6B, PSC_RightA=0x6C,
+    PSC_A=0x04, PSC_B=0x05, PSC_C=0x06, PSC_D=0x07, PSC_E=0x08, PSC_F=0x09,
+    PSC_G=0x0A, PSC_H=0x0B, PSC_I=0x0C, PSC_J=0x0D, PSC_K=0x0E, PSC_L=0x0F,
+    PSC_M=0x10, PSC_N=0x11, PSC_O=0x12, PSC_P=0x13, PSC_Q=0x14, PSC_R=0x15,
+    PSC_S=0x16, PSC_T=0x17, PSC_U=0x18, PSC_V=0x19, PSC_W=0x1A, PSC_X=0x1B,
+    PSC_Y=0x1C, PSC_Z=0x1D,
+    PSC_1=0x1E, PSC_2=0x1F, PSC_3=0x20, PSC_4=0x21, PSC_5=0x22, PSC_6=0x23,
+    PSC_7=0x24, PSC_8=0x25, PSC_9=0x26, PSC_0=0x27,
+    PSC_Return=0x28, PSC_Escape=0x29, PSC_BackSpace=0x2A, PSC_Tab=0x2B,
+    PSC_Space=0x2C, PSC_Minus=0x2D, PSC_Equals=0x2E, PSC_LBr=0x2F,
+    PSC_RBr=0x30, PSC_BkSlash=0x31, PSC_Semi=0x33, PSC_Quote=0x34,
+    PSC_Tilde=0x35, PSC_Comma=0x36, PSC_Period=0x37, PSC_Slash=0x38,
+    PSC_CapsLk=0x39,
+    PSC_F1=0x3A, PSC_F2=0x3B, PSC_F3=0x3C, PSC_F4=0x3D, PSC_F5=0x3E,
+    PSC_F6=0x3F, PSC_F7=0x40, PSC_F8=0x41, PSC_F9=0x42, PSC_F10=0x43,
+    PSC_F11=0x44, PSC_F12=0x45,
+    PSC_Insert=0x49, PSC_Home=0x4A, PSC_PgUp=0x4B, PSC_Delete=0x4C,
+    PSC_End=0x4D, PSC_PgDn=0x4E, PSC_RightA=0x4F, PSC_LeftA=0x50,
+    PSC_DownA=0x51, PSC_UpA=0x52, PSC_KpEnter=0x58,
+    PSC_LCtrl=0xE0, PSC_LShift=0xE1, PSC_LAlt=0xE2,
+    PSC_RCtrl=0xE4, PSC_RShift=0xE5, PSC_RAlt=0xE6,
 };
 
 /* Press/Release macros on XKeyState (Unix.c style) */
@@ -402,7 +417,7 @@ enum {
  *         whatever Shift the host is sending).
  */
 typedef struct {
-    uint8_t  sc;            /* PS/2 scancode (PSC_*) */
+    uint8_t  sc;            /* key (PSC_*: HID usage) */
     uint8_t  want_shift;    /* 1 = fires only when Shift is held, 0 = only unshifted */
     uint8_t  msx_row;
     uint8_t  msx_mask;
@@ -435,12 +450,12 @@ typedef struct {
  *   2.4      /          ?
  *   2.5      _          (blank)
  *
- * For each (PS/2 scancode, host Shift state) pair in the override
+ * For each (key, host Shift state) pair in the override
  * table below we specify the MSX matrix cell and what the MSX-side
  * Shift must be. Host Shift state is swallowed by this code path —
  * only force_shift drives the MSX Shift bit.
  *
- * Columns:  scancode, host_shift, msx_row, msx_mask, force_shift
+ * Columns:  key, host_shift, msx_row, msx_mask, force_shift
  */
 static const ps2_jp_remap_t PS2_JP_REMAP[] = {
     /* Shift+digit on a US PS/2 keyboard -> ASCII (!,@,#,$,%,^,&,*,(,))
@@ -495,13 +510,13 @@ static const ps2_jp_remap_t PS2_JP_REMAP[] = {
 };
 #define PS2_JP_REMAP_COUNT ((int)(sizeof(PS2_JP_REMAP) / sizeof(PS2_JP_REMAP[0])))
 
-/* Track which remap entry is currently "held" for each PS/2 scancode
+/* Track which remap entry is currently "held" for each key
  * so the release event targets the same matrix cell the press fired.
- * Lookup is keyed by scancode — there are ≤256 of them and only a
+ * Lookup is keyed by HID usage — there are ≤256 of them and only a
  * handful in use, so a flat array is fine. Stores index+1 (0 = none). */
 static uint8_t s_jp_remap_held[256];
 
-/* Find the remap row that matches scancode + current shift state.
+/* Find the remap row that matches key + current shift state.
  * Returns index or -1. */
 static int find_jp_remap(uint8_t sc, bool shift) {
     for (int i = 0; i < PS2_JP_REMAP_COUNT; ++i) {
@@ -512,11 +527,12 @@ static int find_jp_remap(uint8_t sc, bool shift) {
     return -1;
 }
 
-/* Map PS/2 scancode → KBD_* constant (returns 0 if no mapping). */
+/* Map a key (HID usage) → KBD_* constant (returns 0 if no mapping). */
 static unsigned char sc_to_msx(unsigned char sc) {
     switch (sc) {
         case PSC_Escape:    return KBD_ESCAPE;
-        case PSC_Return:    return KBD_ENTER;
+        case PSC_Return:
+        case PSC_KpEnter:   return KBD_ENTER;
         case PSC_BackSpace: return KBD_BS;
         case PSC_Tab:       return KBD_TAB;
         case PSC_LShift:
@@ -593,12 +609,13 @@ static unsigned char sc_to_msx(unsigned char sc) {
     }
 }
 
-/* Scancodes → XK_* keysyms for the UI layer. Returns 0 for keys we
+/* Keys → XK_* keysyms for the UI layer. Returns 0 for keys we
  * don't forward. */
 static unsigned int sc_to_xk(unsigned char sc) {
     switch (sc) {
         case PSC_Escape: return 0xFF1B;  /* Escape */
-        case PSC_Return: return 0xFF0D;  /* Return */
+        case PSC_Return:
+        case PSC_KpEnter: return 0xFF0D; /* Return */
         case PSC_UpA:    return 0xFF52;  /* Up */
         case PSC_DownA:  return 0xFF54;  /* Down */
         case PSC_LeftA:  return 0xFF51;  /* Left */
@@ -616,11 +633,12 @@ static unsigned int sc_to_xk(unsigned char sc) {
 /* Track Ctrl+Alt state across poll_inputs() calls so we can recognise
  * Ctrl+Alt+Del as a host-level "reset the MSX" chord. */
 static bool s_ctrl_down  = false;
+static unsigned int s_menu_held;       /* the menu key being repeated */
+static uint32_t     s_menu_repeat_at;
 static bool s_alt_down   = false;
 static bool s_shift_down = false;   /* Host Shift — used by remapper */
 
-/* Dispatch a single scancode event (press/release) through the same
- * path regardless of whether it came from PS/2 or USB HID. */
+/* Dispatch a single key event (press/release): USB and PS/2 alike. */
 static void handle_key_event(int pressed, unsigned char sc) {
     /* Track modifier keys before anything else. */
     if (sc == PSC_LCtrl  || sc == PSC_RCtrl)  s_ctrl_down  = pressed;
@@ -635,6 +653,9 @@ static void handle_key_event(int pressed, unsigned char sc) {
         s_ctrl_down = s_alt_down = false;
         memset((void *)XKeyState, 0xFF, sizeof(XKeyState));
         memset((void *)KeyState,  0xFF, sizeof(KeyState));
+        /* a Shift held through the reset stays down: as on an MSX, the
+         * disk ROM then stays off (tape games that load without CAS:) */
+        if (s_shift_down) XMATRIX_SET(SHIFT_ROW, SHIFT_MASK);
         return;
     }
 
@@ -649,12 +670,21 @@ static void handle_key_event(int pressed, unsigned char sc) {
         return;
     }
 
-    /* While the overlay is visible, forward key-down events to
-     * the UI and don't touch the MSX matrix. */
+    /* While a menu is open, key-down events go to it and the MSX
+     * matrix is left alone. The arrows and page keys repeat while held
+     * (menu_loop): a PS/2 keyboard's own repeats are ignored, so both
+     * kinds of keyboard repeat alike. */
     if (msx_ui_is_visible()) {
+        unsigned int xk = sc_to_xk(sc);
         if (pressed) {
-            unsigned int xk = sc_to_xk(sc);
-            if (xk) msx_ui_handle_key(xk);
+            if (!xk || xk == s_menu_held) return;
+            msx_ui_handle_key(xk);
+            bool nav = xk == 0xFF52 || xk == 0xFF54 || xk == 0xFF51 ||
+                       xk == 0xFF53 || xk == 0xFF55 || xk == 0xFF56;
+            s_menu_held = nav ? xk : 0;
+            s_menu_repeat_at = time_us_32() + 400000u;
+        } else if (xk == s_menu_held) {
+            s_menu_held = 0;
         }
         return;
     }
@@ -696,46 +726,91 @@ static void handle_key_event(int pressed, unsigned char sc) {
     else         XKBD_RES(k);
 }
 
-static void poll_inputs(void) {
-    int pressed;
-    unsigned char sc;
+/* frank-sdk pad bits → EMULib BTN_* */
+static unsigned int pad_to_btn(uint32_t p) {
+    unsigned int m = 0;
+    if (p & FRANK_PAD_UP)     m |= BTN_UP;
+    if (p & FRANK_PAD_DOWN)   m |= BTN_DOWN;
+    if (p & FRANK_PAD_LEFT)   m |= BTN_LEFT;
+    if (p & FRANK_PAD_RIGHT)  m |= BTN_RIGHT;
+    if (p & FRANK_PAD_SOUTH)  m |= BTN_FIREA;
+    if (p & FRANK_PAD_EAST)   m |= BTN_FIREB;
+    if (p & FRANK_PAD_SELECT) m |= BTN_SELECT;
+    if (p & FRANK_PAD_START)  m |= BTN_START;
+    return m;
+}
 
-    /* PS/2 keyboard (PIO-based driver). */
-    ps2kbd_tick();
-    while (ps2kbd_get_key(&pressed, &sc))
-        handle_key_event(pressed, sc);
+/* The menus from a gamepad: Select+Start opens and closes the file
+ * manager; in a menu the D-pad is the arrows, A (south) Enter, B (east)
+ * Escape. The MSX does not see the pad meanwhile. */
+static uint32_t s_pad_last;
 
-    /* USB HID keyboard + mouse + gamepad. Stubs out to zero when
-     * USB_HID_ENABLED is off — no runtime cost on PS/2-only builds. */
-    usbhid_wrapper_tick();
-    while (usbhid_wrapper_get_key(&pressed, &sc))
-        handle_key_event(pressed, sc);
-
-    unsigned int j1 = 0, j2 = 0;
-#ifdef NESPAD_GPIO_CLK
-    nespad_read();
-    /* Mask values come from drivers/nespad/nespad.h — the NES/SNES
-     * serial shift layout spreads them across bits 0..14, not 0..7.
-     * Pad 1 goes to MSX port A, pad 2 to port B. */
-    for (int i = 0; i < 2; ++i) {
-        uint32_t s = (i == 0) ? nespad_state : nespad_state2;
-        unsigned int m = 0;
-        if (s & DPAD_UP)     m |= BTN_UP;
-        if (s & DPAD_DOWN)   m |= BTN_DOWN;
-        if (s & DPAD_LEFT)   m |= BTN_LEFT;
-        if (s & DPAD_RIGHT)  m |= BTN_RIGHT;
-        if (s & DPAD_A)      m |= BTN_FIREA;
-        if (s & DPAD_B)      m |= BTN_FIREB;
-        if (s & DPAD_SELECT) m |= BTN_SELECT;
-        if (s & DPAD_START)  m |= BTN_START;
-        if (i == 0) j1 |= m; else j2 |= m;
+static void pad_menu(uint32_t pad) {
+    const uint32_t pressed = pad & ~s_pad_last;
+    s_pad_last = pad;
+    const uint32_t combo = FRANK_PAD_SELECT | FRANK_PAD_START;
+    if ((pad & combo) == combo && (pressed & combo)) {
+        msx_ui_toggle();
+        return;
     }
-#endif
-    /* USB gamepads map 1:1 to MSX ports. Slot 0 -> A, slot 1 -> B. */
-    j1 |= usbhid_wrapper_get_joystick_idx(0);
-    j2 |= usbhid_wrapper_get_joystick_idx(1);
-    g_joy_mask[0] = j1;
-    g_joy_mask[1] = j2;
+    if (!msx_ui_is_visible()) return;
+    static const struct { uint32_t bit; unsigned int xk; } map[] = {
+        { FRANK_PAD_UP, 0xFF52 }, { FRANK_PAD_DOWN, 0xFF54 },
+        { FRANK_PAD_LEFT, 0xFF51 }, { FRANK_PAD_RIGHT, 0xFF53 },
+        { FRANK_PAD_SOUTH, 0xFF0D }, { FRANK_PAD_EAST, 0xFF1B },
+    };
+    for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+        if (pressed & map[i].bit) msx_ui_handle_key(map[i].xk);
+}
+
+/* The mouse as fMSX reads it: absolute X and Y bytes, buttons 16 and 17 */
+static uint8_t s_mouse_x, s_mouse_y, s_mouse_buttons;
+
+static int clamp_delta(int d) { return d < -127 ? -127 : d > 127 ? 127 : d; }
+
+static uint8_t s_tap_hid, s_tap_frames;
+
+static void poll_inputs(void) {
+    /* a tapped key (platform_key_tap) let go after three frames */
+    if (s_tap_frames && !--s_tap_frames) handle_key_event(false, s_tap_hid);
+    frank_input_poll();
+    frank_key_t ev;
+    while (frank_input_key(&ev))
+        handle_key_event(ev.down, ev.key);
+
+    /* Pad 0 (the first USB or NES pad) is MSX port A, pad 1 port B. */
+    const uint32_t pad = frank_input_pad(0) | frank_input_pad(1);
+    g_joy_mask[0] = pad_to_btn(frank_input_pad(0));
+    g_joy_mask[1] = pad_to_btn(frank_input_pad(1));
+    pad_menu(pad);
+
+    int dx, dy, wheel;
+    uint8_t buttons;
+    if (frank_input_mouse(&dx, &dy, &wheel, &buttons)) {
+        /* MSX.c takes old - new: a positive offset is left or up, as an
+         * MSX mouse sends it (frank-sdk: +x right, +y down) */
+        s_mouse_x = (uint8_t)(s_mouse_x + clamp_delta(dx));
+        s_mouse_y = (uint8_t)(s_mouse_y + clamp_delta(dy));
+        s_mouse_buttons = buttons & 0x03;
+    }
+}
+
+void platform_key(uint8_t hid, bool down) { handle_key_event(down, hid); }
+
+/* After a reset: SHIFT held down for the disk ROM's start-up check, so it
+ * stays off and BASIC's default device is the tape, as when an MSX with a
+ * disk drive is switched on with SHIFT held */
+static int s_boot_shift_frames;
+
+void platform_boot_without_disk(void) { s_boot_shift_frames = 100; }
+
+/* A tap: held for three MSX frames (the BIOS scans the keyboard once a
+ * frame), then let go by poll_inputs() */
+void platform_key_tap(uint8_t hid) {
+    if (s_tap_frames) handle_key_event(false, s_tap_hid);
+    handle_key_event(true, hid);
+    s_tap_hid = hid;
+    s_tap_frames = 3;
 }
 
 unsigned int GetJoystick(void) {
@@ -756,12 +831,116 @@ void SetKeyHandler(void (*handler)(unsigned int)) { (void)handler; }
  * Joystick()/Keyboard()/Mouse() — the MSX core's entry points
  * ================================================================== */
 
+/* ---- frame timing ("~C msx-perf~") ----------------------------------
+ * busy: the time from the end of one frame's wait to the start of the
+ * next one's, i.e. emulating one MSX frame. A frame is slow when that is
+ * longer than the frame (20 ms PAL, 16.7 ms NTSC). */
+static uint32_t perf_t0, perf_frames, perf_drawn, perf_slow, perf_max_us;
+static uint64_t perf_busy_us;
+static uint32_t frame_end_us;
+
+void platform_frame_drawn(void) { perf_drawn++; }
+
+void platform_perf_reset(void) {
+    perf_t0 = time_us_32();
+    perf_frames = perf_drawn = perf_slow = perf_max_us = 0;
+    perf_busy_us = 0;
+}
+
+void platform_perf_report(void) {
+    uint32_t elapsed = time_us_32() - perf_t0;
+    printf("msx: frames=%lu drawn=%lu elapsed_ms=%lu fps_x100=%lu busy_avg_us=%lu "
+           "busy_max_us=%lu slow=%lu video_frames=%lu clk=%lu MHz\n",
+           (unsigned long)perf_frames, (unsigned long)perf_drawn,
+           (unsigned long)(elapsed / 1000),
+           (unsigned long)(elapsed ? (uint64_t)perf_frames * 100000000u / elapsed : 0),
+           (unsigned long)(perf_frames ? perf_busy_us / perf_frames : 0),
+           (unsigned long)perf_max_us, (unsigned long)perf_slow,
+           (unsigned long)msx_video_frames(),
+           (unsigned long)(clock_get_hz(clk_sys) / 1000000));
+}
+
+/* The frame's pace: the sound output's clock. The MSX may start a frame
+ * once the ring has room for the frame's sound (882 frames for a 50 Hz
+ * frame, 735 at 60) and a margin, so it runs exactly as fast as the
+ * output plays and the ring neither runs dry nor overflows (paced by the
+ * CPU timer instead, the two clocks drift and fMSX had to leave out
+ * samples that did not fit). No
+ * room within 50 ms: the output has stopped, the timer paces. */
+extern int VPeriod, HPeriod;   /* MSX.c: CPU cycles a frame, a line */
+
+static void wait_frame(uint32_t frame_cycles) {
+    /* a frame's sound and a quarter of the ring more: 20-35 ms behind */
+    const unsigned need = (unsigned)((uint64_t)AUDIO_OUT_RATE * frame_cycles / CPU_CLOCK)
+                          + FRANK_MSX_AUDIO_RING / 4;
+    const int hz = (int)((CPU_CLOCK + frame_cycles / 2) / frame_cycles);
+    const uint32_t t0 = time_us_32();
+    while (frank_audio_free() < need) {
+        if (time_us_32() - t0 > 50000u) {
+            WaitSyncTimer();
+            return;
+        }
+        tight_loop_contents();
+    }
+    /* keep the timer's deadline current for the fallback */
+    SetSyncTimer(hz);
+}
+
+/* A menu is open: the MSX stands still while it is drawn and driven
+ * here, a frame at a time, until it closes. */
+static bool s_skip_present;
+
+static void menu_loop(void) {
+    while (msx_ui_is_visible()) {
+        uint8_t border = msx_ui_render(msx_video_back());
+        msx_video_present(border);
+        frank_watchdog_feed();
+        frank_crumb_tick();
+        frank_console_poll(NULL, NULL);
+        msx_video_wait_shown();
+        poll_inputs();
+        if (s_menu_held && msx_ui_is_visible() &&
+            (int32_t)(time_us_32() - s_menu_repeat_at) >= 0) {
+            msx_ui_handle_key(s_menu_held);
+            s_menu_repeat_at = time_us_32() + 60000u;
+        }
+    }
+    s_menu_held = 0;
+    /* fMSX goes on in a new back buffer; the frame it is in the middle
+     * of is not shown (its top half was never drawn) */
+    NormScreen.Data = (pixel *)msx_video_back();
+    XBuf = NormScreen.Data;
+    s_skip_present = true;
+    /* no catching up on the time the menu was open */
+    if (g_sync_hz > 0) SetSyncTimer(g_sync_hz);
+    frame_end_us = 0;
+}
+
 unsigned int Joystick(void) {
+    /* Once per MSX frame: the watchdog, the console, the stall watcher */
+    uint32_t now = time_us_32();
+    uint32_t busy = now - frame_end_us;
+    if (frame_end_us && busy < 1000000u) {
+        perf_frames++;
+        perf_busy_us += busy;
+        if (busy > perf_max_us) perf_max_us = busy;
+        if (g_sync_hz > 0 && busy > 1000000u / (uint32_t)g_sync_hz) perf_slow++;
+    }
+    frank_watchdog_feed();
+    frank_crumb_tick();
+    frank_console_poll(NULL, NULL);
+    frank_prof_dump_if_done();
+
     /* Drive the host poll + update g_joy_mask[]. */
     (void)GetJoystick();
+    if (msx_ui_is_visible()) menu_loop();
 
     /* Copy the accumulated key state into the MSX matrix. */
     memcpy((void *)KeyState, (const void *)XKeyState, sizeof(KeyState));
+    if (s_boot_shift_frames) {
+        s_boot_shift_frames--;
+        KeyState[SHIFT_ROW] &= ~SHIFT_MASK;
+    }
 
     /* Pace every MSX frame (not just drawn frames). LoopZ80 calls
      * Joystick() once per MSX frame at scanline 192, so spinning to
@@ -775,10 +954,17 @@ unsigned int Joystick(void) {
      * value (e.g. BIOS re-programmed VDP[9] mid-boot), refresh the
      * pacer target to match. */
     if (SyncFreq > 0 && !FastForward) {
-        int want = (VDP[9] & 0x02) ? 50 : 60;
+        /* The frame's length in CPU time: its 262 or 313 lines (the VDP's
+         * 60/50 Hz bit), or the PAL machine's 313 when its BIOS set the
+         * VDP to 60 Hz (LoopZ80 waits out the rest in the last line) */
+        const uint32_t lines = (VDP[9] & 0x02) ? 313 : 262;
+        uint32_t cycles = lines * (uint32_t)HPeriod;
+        if ((uint32_t)VPeriod > cycles) cycles = (uint32_t)VPeriod;
+        int want = (int)((CPU_CLOCK + cycles / 2) / cycles);
         if (g_sync_hz != want) SetSyncTimer(want);
-        WaitSyncTimer();
+        wait_frame(cycles);
     }
+    frame_end_us = time_us_32();
 
     /* fMSX encodes both joysticks in a single 16-bit word:
      *   bits 0..5  -> MSX port A (U,D,L,R,FA,FB)
@@ -803,10 +989,15 @@ unsigned int Joystick(void) {
 void Keyboard(void) { /* handled inline by Joystick()/poll_inputs() */ }
 
 unsigned int Mouse(byte N) {
-    /* USB mouse (if connected) surfaces on port 0 only. Port 1 stays
-     * idle — MSX.c reads Mouse(0) / Mouse(1) once per frame and copes
-     * with either returning zero. */
-    return usbhid_wrapper_get_mouse((int)N);
+    /* The mouse (USB or PS/2) is on port 0 only. Port 1 stays idle —
+     * MSX.c reads Mouse(0) / Mouse(1) once per frame and copes with
+     * either returning zero. */
+    if (N != 0) return 0;
+    unsigned int v = s_mouse_x | (unsigned int)s_mouse_y << 8;
+    /* MSX.c takes the buttons as (MouState>>12)&0x30: bits 16 and 17 */
+    if (s_mouse_buttons & 0x01) v |= 1u << 16;
+    if (s_mouse_buttons & 0x02) v |= 1u << 17;
+    return v;
 }
 
 /* ==================================================================
@@ -835,27 +1026,20 @@ void PlayAllSound(int uSec) {
  * PutImage() — double-buffer swap
  * ================================================================== */
 void PutImage(void) {
-    /* If the loader overlay is visible, paint it directly over the
-     * current back buffer before we present. InMenu is raised by
-     * msx_ui_show() so fMSX has already skipped its own render into
-     * this frame — the buffer still contains the previous frame's
-     * MSX image, which we overwrite. */
-    if (msx_ui_is_visible()) {
-        msx_ui_render((uint8_t *)NormScreen.Data, WIDTH, HEIGHT);
+    if (s_skip_present) {
+        s_skip_present = false;
+        return;
     }
+    /* The border colour around the picture: the top border's (fMSX draws
+     * it from row 0 down to FirstLine), else the backdrop. */
+    uint8_t border = FirstLine_8 > 0 ? NormScreen.Data[0] : (uint8_t)XPal[BGColor];
 
     /* Pacing lives in Joystick() — fires once per MSX frame at
      * scanline 192, regardless of UPeriod, so frame-skipping doesn't
      * change emulation speed. */
-
-    uint32_t next = current_buffer ^ 1;
-
-    /* Tell the HDMI scanner to display what we just finished drawing. */
-    graphics_set_buffer(SCREEN[current_buffer]);
-
-    /* Rotate writes to the other buffer for next frame. */
-    current_buffer = next;
-    NormScreen.Data = (pixel *)SCREEN[current_buffer];
+    platform_frame_drawn();
+    msx_video_present(border);
+    NormScreen.Data = (pixel *)msx_video_back();
     XBuf = NormScreen.Data;
 }
 
@@ -872,9 +1056,8 @@ int InitMachine(void) {
     NormScreen.Data = NULL;
     WideScreen.Data = NULL;
 
-    /* Point NormScreen at the HDMI front-buffer so RefreshLine*() writes
-     * into a buffer the HDMI scanner can read. */
-    NormScreen.Data = (pixel *)SCREEN[0];
+    /* RefreshLine*() draw straight into the output's back buffer. */
+    NormScreen.Data = (pixel *)msx_video_back();
     NormScreen.W = NormScreen.L = WIDTH;
     NormScreen.H = HEIGHT;
     NormScreen.D = 8;

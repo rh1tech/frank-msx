@@ -13,6 +13,31 @@
 /**     changes to this file.                               **/
 /*************************************************************/
 
+/* frank-msx: the 8-bit instance in SRAM (CommonMux.h sets it) */
+#ifndef COMMON_FAST
+#define COMMON_FAST
+#endif
+
+/* frank-msx: 8 pattern pixels in two 32-bit stores. Expand4[n] has a 0xFF
+ * byte for every set bit of the nibble n, the leftmost pixel lowest. F and
+ * B are the foreground and background replicated to all four bytes. */
+#if defined(BPP8) && !defined(FRANK_PUT8)
+#define FRANK_PUT8
+static unsigned int Expand4[16] =
+{
+  0x00000000,0xFF000000,0x00FF0000,0xFFFF0000,0x0000FF00,0xFF00FF00,0x00FFFF00,0xFFFFFF00,
+  0x000000FF,0xFF0000FF,0x00FF00FF,0xFFFF00FF,0x0000FFFF,0xFF00FFFF,0x00FFFFFF,0xFFFFFFFF
+};
+typedef struct { unsigned int V; } __attribute__((packed,aligned(1))) FrankU32;
+#define PUT8(P,K,F,B) do { \
+    unsigned int X_=(F)^(B); \
+    ((FrankU32 *)(P))->V=(B)^(X_&Expand4[(K)>>4]); \
+    ((FrankU32 *)((P)+4))->V=(B)^(X_&Expand4[(K)&15]); \
+  } while(0)
+/* 8 sprite-plane bytes at R are all 0: no sprite pixel there */
+#define NOSPR8(R) (!(((const FrankU32 *)(R))->V|((const FrankU32 *)((R)+4))->V))
+#endif
+
 static int FirstLine = 18;     /* First scanline in the XBuf */
 
 static void  Sprites(byte Y,pixel *Line);
@@ -30,7 +55,7 @@ void RefreshScreen(void) { PutImage(); }
 /** ClearLine() **********************************************/
 /** Clear 256 pixels from P with color C.                   **/
 /*************************************************************/
-static void ClearLine(register pixel *P,register pixel C)
+COMMON_FAST static void ClearLine(register pixel *P,register pixel C)
 {
   register int J;
 
@@ -61,7 +86,7 @@ INLINE pixel YJKColor(register int Y,register int J,register int K)
 /** the screen border. It returns a pointer to the start of **/
 /** scanline Y in XBuf or 0 if scanline is beyond XBuf.     **/
 /*************************************************************/
-pixel *RefreshBorder(register byte Y,register pixel C)
+COMMON_FAST pixel *RefreshBorder(register byte Y,register pixel C)
 {
   register pixel *P;
   register int H;
@@ -100,7 +125,7 @@ pixel *RefreshBorder(register byte Y,register pixel C)
 /** This function is called from RefreshLine#() to refresh  **/
 /** sprites in SCREENs 1-3.                                 **/
 /*************************************************************/
-void Sprites(register byte Y,register pixel *Line)
+COMMON_FAST void Sprites(register byte Y,register pixel *Line)
 {
   static const byte SprHeights[4] = { 8,16,16,32 };
   register pixel *P,C;
@@ -249,7 +274,7 @@ void Sprites(register byte Y,register pixel *Line)
 /** color sprites in SCREENs 4-8. The result is returned in **/
 /** ZBuf, whose size must be 320 bytes (32+256+32).         **/
 /*************************************************************/
-void ColorSprites(register byte Y,byte *ZBuf)
+COMMON_FAST void ColorSprites(register byte Y,byte *ZBuf)
 {
   static const byte SprHeights[4] = { 8,16,16,32 };
   register byte C,IH,OH,J,OrThem;
@@ -428,7 +453,7 @@ void ColorSprites(register byte Y,byte *ZBuf)
 /** RefreshLineF() *******************************************/
 /** Dummy refresh function called for non-existing screens. **/
 /*************************************************************/
-void RefreshLineF(register byte Y)
+COMMON_FAST void RefreshLineF(register byte Y)
 {
   register pixel *P;
 
@@ -451,7 +476,7 @@ void RefreshLineF(register byte Y)
 /** RefreshLine0() *******************************************/
 /** Refresh line Y (0..191/211) of SCREEN0.                 **/
 /*************************************************************/
-void RefreshLine0(register byte Y)
+COMMON_FAST void RefreshLine0(register byte Y)
 {
   register pixel *P,FC,BC;
   register byte X,*T,*G;
@@ -486,7 +511,7 @@ void RefreshLine0(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN1, including       **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine1(register byte Y)
+COMMON_FAST void RefreshLine1(register byte Y)
 {
   register pixel *P,FC,BC;
   register byte K,X,*T,*G;
@@ -501,6 +526,17 @@ void RefreshLine1(register byte Y)
     G=(FontBuf&&(Mode&MSX_FIXEDFONT)? FontBuf:ChrGen)+(Y&0x07);
     T=ChrTab+((int)(Y&0xF8)<<2);
 
+#if defined(BPP8)
+    {
+      const byte *CT=ColTab;
+      for(X=0;X<32;X++,T++,P+=8)
+      {
+        byte N=*T;
+        K=CT[N>>3];
+        PUT8(P,G[(int)N<<3],XPal[K>>4]*0x01010101u,XPal[K&0x0F]*0x01010101u);
+      }
+    }
+#else
     for(X=0;X<32;X++,T++,P+=8)
     {
       K=ColTab[*T>>3];
@@ -512,6 +548,7 @@ void RefreshLine1(register byte Y)
       P[4]=K&0x08? FC:BC;P[5]=K&0x04? FC:BC;
       P[6]=K&0x02? FC:BC;P[7]=K&0x01? FC:BC;
     }
+#endif
 
     if(!SpritesOFF) Sprites(Y,P-256);
   }
@@ -521,7 +558,7 @@ void RefreshLine1(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN2, including       **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine2(register byte Y)
+COMMON_FAST void RefreshLine2(register byte Y)
 {
   register pixel *P,FC,BC;
   register byte K,X,*T;
@@ -537,6 +574,19 @@ void RefreshLine2(register byte Y)
     T=ChrTab+((int)(Y&0xF8)<<2);
     I=((int)(Y&0xC0)<<5)+(Y&0x07);
 
+#if defined(BPP8)
+    {
+      /* the tables in locals: the stores below could alias the globals */
+      const byte *CT=ColTab,*CG=ChrGen;
+      const int CTM=ColTabM,CGM=ChrGenM;
+      for(X=0;X<32;X++,T++,P+=8)
+      {
+        J=I+((int)*T<<3);
+        K=CT[J&CTM];
+        PUT8(P,CG[J&CGM],XPal[K>>4]*0x01010101u,XPal[K&0x0F]*0x01010101u);
+      }
+    }
+#else
     for(X=0;X<32;X++,T++,P+=8)
     {
       J=(int)*T<<3;
@@ -549,6 +599,7 @@ void RefreshLine2(register byte Y)
       P[4]=K&0x08? FC:BC;P[5]=K&0x04? FC:BC;
       P[6]=K&0x02? FC:BC;P[7]=K&0x01? FC:BC;
     }
+#endif
 
     if(!SpritesOFF) Sprites(Y,P-256);
   }
@@ -558,7 +609,7 @@ void RefreshLine2(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN3, including       **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine3(register byte Y)
+COMMON_FAST void RefreshLine3(register byte Y)
 {
   register pixel *P;
   register byte X,K,*T,*G;
@@ -588,7 +639,7 @@ void RefreshLine3(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN4, including       **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine4(register byte Y)
+COMMON_FAST void RefreshLine4(register byte Y)
 {
   register pixel *P,FC,BC;
   register byte K,X,C,*T,*R;
@@ -615,6 +666,9 @@ void RefreshLine4(register byte Y)
       BC=XPal[K&0x0F];
       K=ChrGen[(I+J)&ChrGenM];
 
+#if defined(BPP8)
+      if(NOSPR8(R)) { PUT8(P,K,FC*0x01010101u,BC*0x01010101u);continue; }
+#endif
       C=R[0];P[0]=C? XPal[C]:(K&0x80)? FC:BC;
       C=R[1];P[1]=C? XPal[C]:(K&0x40)? FC:BC;
       C=R[2];P[2]=C? XPal[C]:(K&0x20)? FC:BC;
@@ -631,7 +685,7 @@ void RefreshLine4(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN5, including       **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine5(register byte Y)
+COMMON_FAST void RefreshLine5(register byte Y)
 {
   register pixel *P;
   register byte I,X,*T,*R;
@@ -649,6 +703,14 @@ void RefreshLine5(register byte Y)
 
     for(X=0;X<16;X++,R+=16,P+=16,T+=8)
     {
+#if defined(BPP8)
+      if(NOSPR8(R)&&NOSPR8(R+8))
+      {
+        int Q;
+        for(Q=0;Q<8;Q++) { P[2*Q]=XPal[T[Q]>>4];P[2*Q+1]=XPal[T[Q]&0x0F]; }
+        continue;
+      }
+#endif
       I=R[0];P[0]=XPal[I? I:T[0]>>4];
       I=R[1];P[1]=XPal[I? I:T[0]&0x0F];
       I=R[2];P[2]=XPal[I? I:T[1]>>4];
@@ -673,7 +735,7 @@ void RefreshLine5(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN8, including       **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine8(register byte Y)
+COMMON_FAST void RefreshLine8(register byte Y)
 {
   static byte SprToScr[16] =
   {
@@ -696,6 +758,14 @@ void RefreshLine8(register byte Y)
 
     for(X=0;X<32;X++,T+=8,R+=8,P+=8)
     {
+#if defined(BPP8)
+      if(NOSPR8(R))
+      {
+        P[0]=BPal[T[0]];P[1]=BPal[T[1]];P[2]=BPal[T[2]];P[3]=BPal[T[3]];
+        P[4]=BPal[T[4]];P[5]=BPal[T[5]];P[6]=BPal[T[6]];P[7]=BPal[T[7]];
+        continue;
+      }
+#endif
       C=R[0];P[0]=BPal[C? SprToScr[C]:T[0]];
       C=R[1];P[1]=BPal[C? SprToScr[C]:T[1]];
       C=R[2];P[2]=BPal[C? SprToScr[C]:T[2]];
@@ -712,7 +782,7 @@ void RefreshLine8(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN10/11, including   **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine10(register byte Y)
+COMMON_FAST void RefreshLine10(register byte Y)
 {
   register pixel *P;
   register byte C,X,*T,*R;
@@ -755,7 +825,7 @@ void RefreshLine10(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN12, including      **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine12(register byte Y)
+COMMON_FAST void RefreshLine12(register byte Y)
 {
   register pixel *P;
   register byte C,X,*T,*R;
@@ -803,7 +873,7 @@ void RefreshLine12(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN6, including       **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine6(register byte Y)
+COMMON_FAST void RefreshLine6(register byte Y)
 {
   register pixel *P;
   register byte X,*T,*R,C;
@@ -838,7 +908,7 @@ void RefreshLine6(register byte Y)
 /** Refresh line Y (0..191/211) of SCREEN7, including       **/
 /** sprites in this line.                                   **/
 /*************************************************************/
-void RefreshLine7(register byte Y)
+COMMON_FAST void RefreshLine7(register byte Y)
 {
   register pixel *P;
   register byte C,X,*T,*R;
@@ -872,7 +942,7 @@ void RefreshLine7(register byte Y)
 /** RefreshLineTx80() ****************************************/
 /** Refresh line Y (0..191/211) of TEXT80.                  **/
 /*************************************************************/
-void RefreshLineTx80(register byte Y)
+COMMON_FAST void RefreshLineTx80(register byte Y)
 {
   register pixel *P,FC,BC;
   register byte X,M,*T,*C,*G;

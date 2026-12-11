@@ -21,12 +21,11 @@
 #include <string.h>
 
 #include "pico/stdlib.h"
-#include "pico/flash.h"
 #include "hardware/flash.h"
-#include "hardware/sync.h"
 #include "hardware/structs/qmi.h"
+#include "frank/input.h"
 
-#include "psram_allocator.h"
+#include "msx_psram.h"
 
 #define FLASHROM_BASE      0x100000u
 #define FLASHROM_SLOTS     6
@@ -52,9 +51,9 @@ static void __no_inline_not_in_flash_func(flash_job)(void *param) {
     const flash_job_t *j = (const flash_job_t *)param;
     /* flash_range_erase/program leave XIP through the boot-time XIP setup,
      * which restores the QMI window-0 timing chosen for the boot clock.
-     * main.c overclocks clk_sys and retunes that timing (set_flash_timings),
-     * so the boot value would run the flash far too fast and every XIP
-     * fetch afterwards would return garbage. Put our timing back. */
+     * frank-sdk overclocks clk_sys and retunes that timing, so the boot
+     * value would run the flash far too fast and every XIP fetch
+     * afterwards would return garbage. Put our timing back. */
     uint32_t timing = qmi_hw->m[0].timing;
     uint32_t rfmt   = qmi_hw->m[0].rfmt;
     uint32_t rcmd   = qmi_hw->m[0].rcmd;
@@ -72,19 +71,18 @@ static bool write_sector(uint32_t off, const uint8_t *data) {
     if (memcmp(xip, data, FLASH_SECTOR_SIZE) == 0) return true;
 
     flash_job_t j = { off, data };
-    /* flash_safe_execute() parks the other core when it has been set up
-     * as a lockout victim; with no second core running it just disables
-     * interrupts. Fall back to plain interrupt masking if it refuses. */
-    if (flash_safe_execute(flash_job, &j, 1000) != PICO_OK) {
-        uint32_t ints = save_and_disable_interrupts();
-        flash_job(&j);
-        restore_interrupts(ints);
-    }
+    /* Core 1 runs the video from SRAM only (frank-sdk: its line IRQ and
+     * the row callback), so it goes on through the erase. Here the
+     * interrupts are off (frank-sdk keeps PIO-USB alive meanwhile). */
+    uint32_t state = frank_input_flash_begin();
+    flash_job(&j);
+    frank_input_flash_end(state);
     return memcmp(xip, data, FLASH_SECTOR_SIZE) == 0;
 }
 
 bool flashrom_enabled(void) {
     if (psram_present()) return false;
+    if (PICO_FLASH_SIZE_BYTES < FLASHROM_END) return false;
     /* The firmware itself must end below the cartridge windows. */
     return ((uintptr_t)&__flash_binary_end - XIP_BASE) <= FLASHROM_BASE;
 }

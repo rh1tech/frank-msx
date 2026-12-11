@@ -14,6 +14,7 @@
 /*************************************************************/
 
 #include "Z80.h"
+#include "fmsx_fast.h"
 #include "Tables.h"
 #include <stdio.h>
 
@@ -338,7 +339,7 @@ enum CodesED
   DB_F8,DB_F9,DB_FA,DB_FB,DB_FC,DB_FD,DB_FE,DB_FF
 };
 
-static void CodesCB(register Z80 *R)
+FMSX_FAST static void CodesCB(register Z80 *R)
 {
   register byte I;
 
@@ -362,7 +363,7 @@ static void CodesCB(register Z80 *R)
   }
 }
 
-static void CodesDDCB(register Z80 *R)
+FMSX_FAST static void CodesDDCB(register Z80 *R)
 {
   register pair J;
   register byte I;
@@ -387,7 +388,7 @@ static void CodesDDCB(register Z80 *R)
 #undef XX
 }
 
-static void CodesFDCB(register Z80 *R)
+FMSX_FAST static void CodesFDCB(register Z80 *R)
 {
   register pair J;
   register byte I;
@@ -412,7 +413,7 @@ static void CodesFDCB(register Z80 *R)
 #undef XX
 }
 
-static void CodesED(register Z80 *R)
+FMSX_FAST static void CodesED(register Z80 *R)
 {
   register byte I;
   register pair J;
@@ -439,7 +440,7 @@ static void CodesED(register Z80 *R)
   }
 }
 
-static void CodesDD(register Z80 *R)
+FMSX_FAST static void CodesDD(register Z80 *R)
 {
   register byte I;
   register pair J;
@@ -471,7 +472,7 @@ static void CodesDD(register Z80 *R)
 #undef XX
 }
 
-static void CodesFD(register Z80 *R)
+FMSX_FAST static void CodesFD(register Z80 *R)
 {
   register byte I;
   register pair J;
@@ -537,7 +538,7 @@ void ResetZ80(Z80 *R)
 /** negative, and current register values in R.             **/
 /*************************************************************/
 #ifdef EXECZ80
-int ExecZ80(register Z80 *R,register int RunCycles)
+FMSX_FAST int ExecZ80(register Z80 *R,register int RunCycles)
 {
   register byte I;
   register pair J;
@@ -590,7 +591,7 @@ int ExecZ80(register Z80 *R,register int RunCycles)
 /** IntZ80() *************************************************/
 /** This function will generate interrupt of given vector.  **/
 /*************************************************************/
-void IntZ80(Z80 *R,word Vector)
+FMSX_FAST void IntZ80(Z80 *R,word Vector)
 {
   /* If HALTed, take CPU off HALT instruction */
   if(R->IFF&IFF_HALT) { R->PC.W++;R->IFF&=~IFF_HALT; }
@@ -657,7 +658,7 @@ void IntZ80(Z80 *R,word Vector)
 /** emulation stopped, and current register values in R.    **/
 /*************************************************************/
 #ifndef EXECZ80
-word RunZ80(Z80 *R)
+FMSX_FAST word RunZ80(Z80 *R)
 {
   register byte I;
   register pair J;

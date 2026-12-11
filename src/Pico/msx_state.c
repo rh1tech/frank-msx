@@ -20,7 +20,7 @@
 #include "msx_state.h"
 #include "MSX.h"
 #include "ff.h"
-#include "psram_allocator.h"
+#include "msx_psram.h"
 
 #include <stdio.h>
 #include <string.h>

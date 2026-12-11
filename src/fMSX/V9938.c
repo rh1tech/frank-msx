@@ -27,6 +27,7 @@
 /** Public release 1.0: 20-04-2000                          **/
 /*************************************************************/
 #include "V9938.h"
+#include "fmsx_fast.h"
 #include <string.h>
 
 /*************************************************************/
@@ -478,7 +479,7 @@ void LineEngine(void)
 /** LmmvEngine() *********************************************/
 /** VDP -> Vram                                             **/
 /*************************************************************/
-void LmmvEngine(void)
+FMSX_FAST void LmmvEngine(void)
 {
   register int DX=MMC.DX;
   register int DY=MMC.DY;
@@ -529,7 +530,7 @@ void LmmvEngine(void)
 /** LmmmEngine() *********************************************/
 /** Vram -> Vram                                            **/
 /*************************************************************/
-void LmmmEngine(void)
+FMSX_FAST void LmmmEngine(void)
 {
   register int SX=MMC.SX;
   register int SY=MMC.SY;
@@ -653,7 +654,7 @@ void LmmcEngine(void)
 /** HmmvEngine() *********************************************/
 /** VDP --> Vram                                            **/
 /*************************************************************/
-void HmmvEngine(void)
+FMSX_FAST void HmmvEngine(void)
 {
   register int DX=MMC.DX;
   register int DY=MMC.DY;
@@ -703,7 +704,7 @@ void HmmvEngine(void)
 /** HmmmEngine() *********************************************/
 /** Vram -> Vram                                            **/
 /*************************************************************/
-void HmmmEngine(void)
+FMSX_FAST void HmmmEngine(void)
 {
   register int SX=MMC.SX;
   register int SY=MMC.SY;
@@ -764,7 +765,7 @@ void HmmmEngine(void)
 /** YmmmEngine() *********************************************/
 /** Vram -> Vram                                            **/
 /*************************************************************/
-void YmmmEngine(void)
+FMSX_FAST void YmmmEngine(void)
 {
   register int SY=MMC.SY;
   register int DX=MMC.DX;
@@ -906,7 +907,7 @@ void ReportVdpCommand(register byte Op)
 /** VDPDraw() ************************************************/
 /** Perform a given V9938 operation Op.                     **/
 /*************************************************************/
-byte VDPDraw(byte Op)
+FMSX_FAST byte VDPDraw(byte Op)
 {
   register int SM;
 
@@ -1030,7 +1031,7 @@ byte VDPDraw(byte Op)
 /** LoopVDP() ************************************************/
 /** Run X steps of active VDP command                       **/
 /*************************************************************/
-void LoopVDP(void)
+FMSX_FAST void LoopVDP(void)
 {
   if(VdpOpsCnt<=0)
   {

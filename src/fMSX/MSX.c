@@ -14,6 +14,7 @@
 /*************************************************************/
 
 #include "MSX.h"
+#include "fmsx_fast.h"
 #include "Sound.h"
 #include "Floppy.h"
 #include "SHA1.h"
@@ -359,7 +360,7 @@ static int hasext(const char *FileName,const char *Ext)
 }
 
 #ifdef FRANK_MSX_PSRAM
-#include "psram_allocator.h"
+#include "msx_psram.h"
 #include "msx_flashrom.h"
 #define MSX_MALLOC(sz)  psram_malloc(sz)
 #define MSX_FREE(p)     psram_free(p)
@@ -1059,7 +1060,7 @@ int ResetMSX(int NewMode,int NewRAMPages,int NewVRAMPages)
 /** address A in the Z80 address space. Also see OpZ80() in **/
 /** Z80.c which is a simplified code-only RdZ80() version.  **/
 /*************************************************************/
-byte RdZ80(word A)
+FMSX_FAST byte RdZ80(word A)
 {
   /* Filter out everything but [xx11 1111 1xxx 1xxx] */
   if((A&0x3F88)!=0x3F88) return(RAM[A>>13][A&0x1FFF]);
@@ -1093,7 +1094,7 @@ byte RdZ80(word A)
 /** Z80 emulation calls this function to write byte V to    **/
 /** address A of Z80 address space.                         **/
 /*************************************************************/
-void WrZ80(word A,byte V)
+FMSX_FAST void WrZ80(word A,byte V)
 {
   /* Secondary slot selector */
   if(A==0xFFFF) { SSlot(V);return; }
@@ -1138,7 +1139,7 @@ void WrZ80(word A,byte V)
 /** Z80 emulation calls this function to read a byte from   **/
 /** a given I/O port.                                       **/
 /*************************************************************/
-byte InZ80(word Port)
+FMSX_FAST byte InZ80(word Port)
 {
   /* MSX only uses 256 IO ports */
   Port&=0xFF;
@@ -1294,7 +1295,7 @@ case 0xD4: /* FDC IRQ/DRQ */
 /** Z80 emulation calls this function to write byte V to a  **/
 /** given I/O port.                                         **/
 /*************************************************************/
-void OutZ80(word Port,byte Value)
+FMSX_FAST void OutZ80(word Port,byte Value)
 {
   register byte I,J;
 
@@ -1971,7 +1972,7 @@ void SetMegaROM(int Slot,byte P0,byte P1,byte P2,byte P3)
 /** VDPOut() *************************************************/
 /** Write value into a given VDP register.                  **/
 /*************************************************************/
-void VDPOut(register byte R,register byte V)
+FMSX_FAST void VDPOut(register byte R,register byte V)
 { 
   register byte J;
 
@@ -2116,7 +2117,7 @@ byte RTCIn(register byte R)
 /** Refresh screen, check keyboard and sprites. Call this   **/
 /** function on each interrupt.                             **/
 /*************************************************************/
-word LoopZ80(Z80 *R)
+FMSX_FAST word LoopZ80(Z80 *R)
 {
   static byte BFlag=0;
   static byte BCount=0;
@@ -2239,12 +2240,9 @@ word LoopZ80(Z80 *R)
 
   /* Refresh scanline, possibly with the overscan.
    *
-   * When the frank-msx loader/settings overlay is up (InMenu=1), skip
-   * the scanline render entirely so fMSX doesn't stomp the overlay
-   * pixels. Otherwise RefreshBorder's top-fill at Y=0 (and bottom fill
-   * at Y=last) overwrites rows 0..17 and 192..227 every frame, while
-   * msx_ui_render only runs once per PutImage (3/4 frames with
-   * UPeriod=75). The mismatch makes the loader's top/bottom flicker.
+   * While a frank-msx menu is up (InMenu=1) no scanline is drawn: the
+   * menus own the frame buffers (and the MSX stands still meanwhile,
+   * platform.c's menu loop).
    */
   if((UCount>=100)&&Drawing&&(ScanLine<256)&&!InMenu)
   {
@@ -2258,8 +2256,33 @@ word LoopZ80(Z80 *R)
   /* Every few scanlines, update sound */
   if(!(ScanLine&0x07))
   {
-    /* Compute number of microseconds */
-    J = (int)(1000000L*(CPU_HPERIOD<<3)/CPU_CLOCK);
+    /* Compute number of microseconds.
+     * frank-msx: the CPU time since the last update, not always 8 lines.
+     * A frame has 262 or 313 lines (the VDP's 60/50 Hz bit), so the
+     * update at line 0 comes 6 or 1 lines after the last multiple of 8;
+     * and a PAL machine whose BIOS set the VDP to 60 Hz waits out the
+     * rest of its 313-line period in the last line (above). Counted as 8
+     * lines each time, the sound clock of such a frame was 264 lines,
+     * not 313, and the MSX, paced by its sound, ran 19% fast. The
+     * remainder of the microseconds is kept too. */
+    {
+      static int SndLine = 0;
+      static long long SndAcc = 0;
+      int FrameLines = PALVideo? 313:262;
+      int Lines = (int)ScanLine-SndLine;
+      long long Cycles;
+      if(Lines<=0)
+      {
+        Lines += FrameLines;
+        Cycles = (long long)Lines*CPU_HPERIOD;
+        if(VPeriod>FrameLines*CPU_HPERIOD) Cycles += VPeriod-FrameLines*CPU_HPERIOD;
+      }
+      else Cycles = (long long)Lines*CPU_HPERIOD;
+      SndLine = ScanLine;
+      SndAcc += 1000000LL*Cycles;
+      J = (int)(SndAcc/CPU_CLOCK);
+      SndAcc -= (long long)J*CPU_CLOCK;
+    }
 
     /* Update AY8910 state */
     Loop8910(&PSG,J);
@@ -2357,7 +2380,7 @@ word LoopZ80(Z80 *R)
 /** CheckSprites() *******************************************/
 /** Check for sprite collisions.                            **/
 /*************************************************************/
-int CheckSprites(void)
+FMSX_FAST int CheckSprites(void)
 {
   unsigned int I,J,LS,LD;
   byte DH,DV,*S,*D,*PS,*PD,*T;
