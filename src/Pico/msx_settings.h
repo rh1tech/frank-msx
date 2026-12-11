@@ -137,6 +137,8 @@ void msx_settings_request_reset_current(void);
 
 /* Start the saved sound output (44.1 kHz); false: the board has none. */
 bool msx_settings_audio_start(void);
+/* From the input poll: after DEL at power-on (DVI), the sound off HDMI */
+void msx_settings_dvi_check(void);
 /* The output playing, as named on the menu ("HDMI", "I2S", ...). */
 const char *msx_settings_audio_name(void);
 

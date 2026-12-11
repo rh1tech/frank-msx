@@ -35,6 +35,9 @@ RP2350 with the author's permission.
 - HDMI on every board, plain DVI for older monitors, VGA on M1, M2 and PC,
   composite on M2; the MSX border colour fills the screen around the picture
 - Sound over HDMI, I2S, PWM or the board's codec, chosen in the F12 settings
+  (Auto, the board's DAC, by default: the `hdmi` image's picture is plain DVI,
+  which every monitor shows, until the sound goes to HDMI; Del held at
+  power-on brings DVI back and the sound to Auto)
 - Menus drawn as the MSX itself: SCREEN 0 in the MSX BIOS font, the key line
   at the bottom, an MSX-DOS style directory listing
 - Four save-state slots, settings kept on the card
