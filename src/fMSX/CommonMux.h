@@ -49,8 +49,13 @@ extern void (*RefreshLine[MAXSCREEN+2])(byte Y);
 #define RefreshLine10    RefreshLine10_8
 #define RefreshLine12    RefreshLine12_8
 #define RefreshLineTx80  RefreshLineTx80_8
+#include "fmsx_fast.h"
+#undef COMMON_FAST
+#define COMMON_FAST FMSX_FAST    /* frank-msx: the depth in use, in SRAM */
 #include "Common.h"
 #include "Wide.h"
+#undef COMMON_FAST
+#define COMMON_FAST
 #undef pixel
 #undef FirstLine
 #undef Sprites

@@ -40,7 +40,7 @@ typedef struct {
     int  used;
     int  is_dir;
     FIL  fp;
-    DIR  dir;
+    FFDIR  dir;
 } fatfs_slot_t;
 
 static fatfs_slot_t g_slots[MAX_OPEN_FILES];

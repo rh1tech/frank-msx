@@ -7,7 +7,7 @@
  */
 
 /*
- * ui_font.c — 6x8 bitmap font for the MSX loader overlay.
+ * ui_font.c — the built-in 6x8 bitmap font of the menus.
  *
  * Glyphs span ASCII 32..126 (95 printable characters). Each glyph is 8
  * rows × 8 bits wide but only the top 6 bits per row are used — the
@@ -17,7 +17,7 @@
  * Font traced from murmapple's disk_ui.c.
  */
 
-#include "ui_draw.h"
+#include "ui_font.h"
 
 const uint8_t ui_font_6x8[UI_FONT_GLYPHS][UI_FONT_GLYPH_BYTES] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /* 32 space */

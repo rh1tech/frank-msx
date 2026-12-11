@@ -12,12 +12,13 @@
  */
 
 #include "msx_loader.h"
+#include "msx_platform.h"
 #include "msx_settings.h"
 #include "msx_tape.h"
 #include "MSX.h"
 #include "FDIDisk.h"
 #include "ff.h"
-#include "psram_allocator.h"
+#include "msx_psram.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -107,7 +108,7 @@ static int cmp_entry(const void *pa, const void *pb) {
 }
 
 int msx_rescan(void) {
-    DIR dir;
+    FFDIR dir;
     FILINFO fno;
 
     ensure_entry_table();
@@ -336,6 +337,18 @@ int msx_mount_entry_with_mapper(int idx, msx_target_t target, int mapper,
             msx_entry_path(idx, g_tape_path, sizeof(g_tape_path));
             int rc = msx_tape_mount(g_tape_path);
             if (rc != 0) { g_tape_path[0] = 0; return rc < 0 ? -3 : rc; }
+            /* With the disk ROM, Disk BASIC sends a load without a
+             * device ("BLOAD\"GAME\",R", the way most tape loaders chain
+             * their parts) to drive A: "Disk offline". With no disk in
+             * drive A the MSX starts again without it, as an MSX with a
+             * disk drive switched on with SHIFT held: the tape is then
+             * the default device. */
+            FILINFO fi;
+            if (!g_disk_loaded[0] && f_stat("/MSX/DISK.ROM", &fi) == FR_OK) {
+                printf("mount: tape with drive A empty: restart without the disk ROM\n");
+                ResetMSX(Mode, RAMPages, VRAMPages);
+                platform_boot_without_disk();
+            }
             return 0;
         }
         default:

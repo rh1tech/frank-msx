@@ -11,9 +11,9 @@
  *
  * Persisted to /MSX/msx.ini on the SD card (see msx_settings_save /
  * msx_settings_load). Changing model / region / RAM / VRAM / joystick
- * requires ResetMSX(). Live-apply settings (scanlines, colour filter,
- * audio mode, frame skip, sprites, autofire, font, FMPAC) take effect
- * immediately.
+ * requires ResetMSX(), the CPU clock a restart of the board. Live-apply
+ * settings (colour filter, sound output, volume, frame skip, sprites,
+ * autofire, font, cheats) take effect immediately.
  */
 #ifndef MSX_SETTINGS_H
 #define MSX_SETTINGS_H
@@ -28,9 +28,9 @@ typedef enum {
     MSX_SETTING_VRAM,         /* 32/64/128/256/512 KB       (needs reset) */
     MSX_SETTING_JOY1,         /* Empty/Joystick/Mouse/...   (needs reset) */
     MSX_SETTING_JOY2,
-    MSX_SETTING_SCANLINES,    /* None / TV                  (live)       */
     MSX_SETTING_COLOR,        /* Normal / Mono / Sepia / Green / Amber   */
-    MSX_SETTING_AUDIO,        /* HDMI / I2S / PWM / Disabled (live)      */
+    MSX_SETTING_AUDIO,        /* the board's outputs / Off   (live)      */
+    MSX_SETTING_VOLUME,       /* 0..16                       (live)      */
     MSX_SETTING_FRAMESKIP,    /* 0..4 skipped frames         (live)      */
     MSX_SETTING_ALLSPRITES,   /* Off / On                    (live)      */
     MSX_SETTING_AUTOFIRE_A,   /* Off / On                    (live)      */
@@ -39,18 +39,21 @@ typedef enum {
     MSX_SETTING_FIXEDFONT,    /* Off / On                    (live)      */
     MSX_SETTING_FMPAC,        /* Off / On (MSX-MUSIC ROM)    (needs reset)*/
     MSX_SETTING_CHEATS,       /* Off / On                    (live)      */
+    MSX_SETTING_CPU,          /* 252 / 378 / 504 MHz      (board restart)*/
     MSX_SETTING_COUNT
 } msx_setting_id_t;
 
-/* Audio-output backend. HDMI is only reachable on HSTX builds — the
- * PIO HDMI path never carries audio. I2S targets the external DAC on
- * GP9/10/11; PWM drives GP10/11 through an RC filter. Both SHARE the
- * same GPIOs, so switching between them re-configures pin function. */
+/* Sound output: frank-sdk's outputs (frank/audio.h), those this board
+ * and build have. The first four keep their msx.ini numbers. */
 typedef enum {
     MSX_AUDIO_HDMI = 0,
     MSX_AUDIO_I2S,
     MSX_AUDIO_PWM,
     MSX_AUDIO_DISABLED,
+    MSX_AUDIO_AUTO,
+    MSX_AUDIO_SPEAKER,
+    MSX_AUDIO_HEADPHONES,
+    MSX_AUDIO_HAT,
     MSX_AUDIO_COUNT
 } msx_audio_mode_t;
 
@@ -76,9 +79,10 @@ typedef struct {
     uint8_t vram;        /* index into VRAM_CHOICES */
     uint8_t joy1;        /* 0..3 */
     uint8_t joy2;        /* 0..3 */
-    uint8_t scanlines;   /* msx_scanlines_t */
+    uint8_t scanlines;   /* msx_scanlines_t: kept in msx.ini, not shown */
     uint8_t color;       /* msx_color_filter_t */
     uint8_t audio_mode;  /* msx_audio_mode_t */
+    uint8_t volume;      /* 0 (silent) .. 16 (full) */
     uint8_t frameskip;   /* 0..4 — draws every (frameskip+1)-th frame */
     uint8_t all_sprites; /* 0/1 — disable sprites-per-line limit */
     uint8_t autofire_a;  /* 0/1 */
@@ -92,6 +96,8 @@ typedef struct {
                           * custom loaders that bypass BIOS tape traps
                           * actually need this. Kept off the F12 menu
                           * and exposed only on the F11 tape slot page. */
+    uint16_t cpu_mhz;    /* saved CPU clock; 0: the image's own */
+    uint8_t  clock_try;  /* 1 while a boot at cpu_mhz is under way */
 } msx_settings_t;
 
 extern msx_settings_t g_settings;
@@ -127,9 +133,27 @@ void msx_settings_clear_pending_reset(void);
  * currently-running Mode/RAM/VRAM (no Mode rebuild). */
 void msx_settings_request_reset_current(void);
 
-/* Provided by platform.c — re-pushes every palette slot through the
- * color filter. Called by msx_settings_apply_visual(). */
-void platform_repaint_palette(uint8_t color_filter);
+/* ---- sound output ----------------------------------------------- */
+
+/* Start the saved sound output (44.1 kHz); false: the board has none. */
+bool msx_settings_audio_start(void);
+/* The output playing, as named on the menu ("HDMI", "I2S", ...). */
+const char *msx_settings_audio_name(void);
+
+/* ---- CPU clock --------------------------------------------------- */
+
+/* At boot, before the video starts: the saved clock, tried once (see
+ * msx_settings.c). True when clk_sys moved: mount the SD card again. */
+bool msx_settings_boot_clock(void);
+/* The MSX is running: the tried clock is good. */
+void msx_settings_boot_ok(void);
+/* The clock picked in the menu differs from the one running. */
+bool msx_settings_clock_pending(void);
+/* Save the picked clock and restart the board on it. */
+void msx_settings_clock_restart(void);
+/* The clock that did not start at the last boot (MHz), or 0. */
+int msx_settings_clock_failed(void);
+
 
 /* ---- Persistence ------------------------------------------------ */
 

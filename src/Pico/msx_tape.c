@@ -51,8 +51,16 @@
 
 #include "msx_tape.h"
 
-#include "board_config.h"
-#include "psram_allocator.h"
+#include "hardware/gpio.h"
+#include "msx_psram.h"
+
+/* The cassette line-in: frank-sdk's tape_in where the board has one (the
+ * Next), GPIO22 on the M1 and M2 as before */
+#if defined(FRANK_TAPE_IN)
+#define TAPE_IN_PIN FRANK_TAPE_IN
+#elif defined(FRANK_TARGET_M1) || defined(FRANK_TARGET_M2)
+#define TAPE_IN_PIN 22
+#endif
 #include "ff.h"
 
 #include "pico/stdlib.h"

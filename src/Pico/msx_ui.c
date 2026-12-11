@@ -7,23 +7,32 @@
  */
 
 /*
- * msx_ui.c — loader overlay state machine + renderer.
+ * msx_ui.c — the F11 file manager and the F12 settings: state machine
+ *            and renderer.
+ *
+ * Every page is an MSX SCREEN 0: white on blue, 40 columns, the MSX
+ * font. The title is a reverse-video line, the selection a reverse-video
+ * bar, the file list an MSX-DOS "DIR", dialogs are framed with the MSX
+ * graphic characters, and the last row is BASIC's key line naming the
+ * keys of the page.
  */
 
 #include "msx_ui.h"
 #include "msx_loader.h"
+#include "msx_platform.h"
 #include "msx_settings.h"
 #include "msx_state.h"
 #include "msx_tape.h"
-#include "ui_draw.h"
-#include "board_config.h"
-#include "HDMI.h"
+#include "msx_text.h"
+#include "msx_video.h"
 
 #include "MSX.h"
 #include "EMULib.h"
 
 #include <stdio.h>
 #include <string.h>
+
+#include "frank/platform.h"
 
 /* Virtual key constants — mirror the subset our platform.c uses. */
 #define XK_F11         0xFFC8
@@ -38,17 +47,21 @@
 #define XK_Tab         0xFF09
 #define XK_Delete      0xFFFF
 
-/* Layout inside the 256×228 MSX framebuffer. Use the full 256 px of
- * screen width so long labels and footers don't run out of room.
- * Height leaves a thin margin top and bottom for visual breathing. */
-#define WIN_X      0
-#define WIN_Y      12
-#define WIN_W      256
-#define WIN_H      200
-#define WIN_PAD    6
-#define MAX_ROWS   14   /* visible list rows */
+/* The screen: MSX SCREEN 0 colours */
+#define FG         MT_WHITE
+#define BG         MT_DK_BLUE
+#define BORDER     MT_LT_BLUE
+#define HINT       MT_LT_YELLOW
+#define DIM        MT_LT_BLUE   /* what cannot be used here */
 
-/* Targets shown on the first page. First four rows map 1:1 to
+/* Rows of every page */
+#define ROW_TITLE  0
+#define ROW_FIRST  2           /* first content row */
+#define ROW_HINT   23
+#define LIST_ROWS  18          /* file list: rows 4..21 */
+#define MAX_ROWS   LIST_ROWS
+
+/* Targets shown on the first page. First five rows map 1:1 to
  * msx_target_t; the two trailing rows are state-save actions that
  * route straight to the state-slot picker, bypassing the slot-action
  * context menu. */
@@ -61,18 +74,18 @@ static const char *TARGET_LABELS[TARGET_PAGE_ROWS] = {
     "Cartridge B",
     "Disk A",
     "Disk B",
-    "Cassette tape",
-    "Save current state",
+    "Cassette",
+    "Save state",
     "Load state",
 };
 
 typedef enum {
     UI_HIDDEN = 0,
-    UI_SELECT_TARGET,        /* pick Cart A/B, Disk A/B */
+    UI_SELECT_TARGET,        /* pick Cart A/B, Disk A/B, Tape          */
     UI_SLOT_ACTION,          /* context menu for the chosen slot/drive */
-    UI_SELECT_FILE,          /* browse SD to pick a ROM/DSK to mount  */
+    UI_SELECT_FILE,          /* browse SD to pick a ROM/DSK to mount   */
     UI_SELECT_MAPPER,        /* after picking a cart ROM, choose mapper */
-    UI_STATES,               /* Save-state slot picker (F5)            */
+    UI_STATES,               /* Save-state slot picker                 */
     UI_STATES_CONFIRM_DELETE,/* "Delete slot N?" prompt                */
     UI_SETTINGS,
     UI_SETTINGS_CONFIRM,
@@ -100,18 +113,10 @@ static char s_msg[96];
  * UI_SELECT_FILE from UI_SLOT_ACTION. */
 static bool s_mount_reset_after = false;
 
-extern int InMenu;             /* fMSX flag — silences input */
-
-/* Forward decls so page helpers that live later in the file can call
- * the chrome/content renderers that are defined near the bottom. */
-static void draw_chrome(uint8_t *fb, int stride, const char *title);
-static void draw_footer(uint8_t *fb, int stride, const char *hint);
-static int  content_x(void);
-static int  content_y(void);
-static int  content_w(void);
+extern int InMenu;             /* fMSX flag — no picture drawn meanwhile */
 
 void msx_ui_init(void) {
-    ui_draw_install_palette();
+    mt_install_palette();
     s_state = UI_HIDDEN;
     InMenu  = 0;
 }
@@ -159,22 +164,14 @@ void msx_ui_show_settings(void) {
 }
 
 extern volatile byte XKeyState[20];
-extern int ps2kbd_get_key(int *pressed, unsigned char *sc);
-#include "usbhid_wrapper.h"
 
 void msx_ui_hide(void) {
     s_state = UI_HIDDEN;
     InMenu  = 0;
-    /* Drain any host key events that were buffered while the overlay
-     * was active — otherwise a stale release (e.g. the Enter we used
-     * to confirm a load-state) bleeds into the MSX matrix right after
-     * LoadState restores the snapshot. */
-    { int p; unsigned char sc;
-      while (ps2kbd_get_key(&p, &sc))          { }
-      while (usbhid_wrapper_get_key(&p, &sc))  { } }
     /* Reset both the host-visible shadow matrix and the core-facing
      * KeyState, so Joystick()'s XKeyState→KeyState copy can't re-inject
-     * the pre-overlay state. 0xFF = "no keys pressed" in fMSX's matrix. */
+     * the pre-overlay state (the Enter that confirmed a load-state, held
+     * when the MSX comes back). 0xFF = "no keys pressed" in fMSX's matrix. */
     memset((void *)XKeyState, 0xFF, sizeof(XKeyState));
     memset((void *)KeyState,  0xFF, sizeof(KeyState));
 }
@@ -189,42 +186,14 @@ void msx_ui_toggle_settings(void) {
     else                      msx_ui_hide();
 }
 
-void msx_ui_toggle_states(void) {
-    if (s_state != UI_HIDDEN) { msx_ui_hide(); return; }
-    s_state_row = 0;
-    s_state_action = 0;
-    slot_cache_invalidate();
-    s_state = UI_STATES;
-    s_dirty = true;
-    InMenu = 1;
-}
+static void draw_busy(const char *message);
 
-extern uint8_t *SCREEN[2];
-extern volatile uint32_t current_buffer;
-
-/* Synchronously paint a "Working..." dialog with a custom message
- * into the HDMI front buffer and return. Used to bracket long SD /
- * dlmalloc operations so the user sees activity instead of a stuck
- * frame. */
+/* Paint a "please wait" box and put it on the screen now: the caller
+ * then blocks on SD / PSRAM work for a while. */
 void msx_ui_show_busy(const char *message) {
-    uint8_t *fb = SCREEN[current_buffer];
-    int x = WIN_X + WIN_PAD;
-    int cw = WIN_W - 2 * WIN_PAD;
-
-    ui_fill_rect  (fb, MSX_FB_WIDTH, WIN_X, WIN_Y, WIN_W, WIN_H, UI_COLOR_BG);
-    ui_draw_border(fb, MSX_FB_WIDTH, WIN_X, WIN_Y, WIN_W, WIN_H, UI_COLOR_FG);
-    ui_draw_header(fb, MSX_FB_WIDTH, WIN_X, WIN_Y, WIN_W, " Working... ");
-
-    int max_chars = (cw - 4) / UI_CHAR_W;
-    ui_draw_string_truncated(fb, MSX_FB_WIDTH, x,
-                             WIN_Y + WIN_H / 2 - UI_CHAR_H / 2,
-                             message ? message : "Please wait...",
-                             max_chars, UI_COLOR_FG);
-
-    /* Point the HDMI scanner at the buffer we just drew. The scanner
-     * reads SCREEN[!current_buffer], so swap first. */
-    graphics_set_buffer(fb);
-    current_buffer ^= 1;
+    draw_busy(message);
+    msx_video_present((uint8_t)(MSX_UI_PAL + BORDER));
+    msx_video_wait_shown();
 }
 
 /* ---- helpers ---------------------------------------------------- */
@@ -481,10 +450,8 @@ static bool handle_slot_action_page(unsigned int xk) {
 #define SETTINGS_BACK_ROW    (MSX_SETTING_COUNT + 1)
 #define SETTINGS_TOTAL_ROWS  (MSX_SETTING_COUNT + 2)
 
-/* Window height fits ~16 rows after chrome; scroll when settings grow.
- * Leave one row's worth of breathing room above the footer so the last
- * visible setting isn't touching the legend. */
-#define SETTINGS_VISIBLE_ROWS 14
+/* Rows 2..21 of the screen; scroll when the settings grow past them. */
+#define SETTINGS_VISIBLE_ROWS 20
 
 static void clamp_settings_scroll(void) {
     if (s_setting_row < s_settings_scroll)
@@ -534,6 +501,11 @@ static bool handle_settings_page(unsigned int xk) {
             s_dirty = true; return true;
         case XK_Return:
             if (s_setting_row == SETTINGS_APPLY_ROW) {
+                /* a new CPU clock restarts the board; the rest resets the MSX */
+                if (msx_settings_clock_pending()) {
+                    msx_ui_show_busy("Restarting...");
+                    msx_settings_clock_restart();
+                }
                 s_state = UI_SETTINGS_CONFIRM;
                 s_dirty = true;
             } else if (s_setting_row == SETTINGS_BACK_ROW) {
@@ -658,43 +630,6 @@ static bool handle_states_confirm_delete(unsigned int xk) {
         }
     }
     return false;
-}
-
-static void render_states_page(uint8_t *fb, int stride) {
-    draw_chrome(fb, stride, s_state_action == 0 ? " Save state " : " Load state ");
-    int x = content_x(), y = content_y();
-    int cw = content_w();
-    int max_chars = (cw - 4) / UI_CHAR_W;
-
-    for (int i = 0; i < MSX_STATE_SLOTS; ++i) {
-        bool sel = (i == s_state_row);
-        char line[48];
-        snprintf(line, sizeof(line), "Slot %d   %s",
-                 i, slot_used(i) ? "[used]" : "[empty]");
-        ui_draw_menu_item(fb, stride, x, y, cw, line, max_chars, sel);
-        y += UI_LINE_H + 1;
-    }
-    y += 6;
-    ui_draw_string(fb, stride, x, y,
-        s_state_action == 0 ? "ENTER: save selected slot"
-                            : "ENTER: load selected slot", UI_COLOR_FG);
-    y += UI_LINE_H + 1;
-    ui_draw_string(fb, stride, x, y,
-        "DEL: erase selected slot", UI_COLOR_FG);
-    draw_footer(fb, stride, "UP/DN  ENTER  DEL  ESC back");
-}
-
-static void render_states_confirm_delete(uint8_t *fb, int stride) {
-    draw_chrome(fb, stride, " Delete slot ");
-    int x = content_x(), y = content_y();
-    char line[48];
-    snprintf(line, sizeof(line), "Delete save state in slot %d?",
-             s_state_row);
-    ui_draw_string(fb, stride, x, y, line, UI_COLOR_FG);
-    y += UI_LINE_H + 2;
-    ui_draw_string(fb, stride, x, y,
-        "This cannot be undone.", UI_COLOR_FG);
-    draw_footer(fb, stride, "ENTER confirm  ESC cancel");
 }
 
 /* ---- Mapper picker (cartridge only) ----------------------------- */
@@ -861,271 +796,327 @@ bool msx_ui_handle_key(unsigned int xk) {
 
 /* ---- renderer --------------------------------------------------- */
 
-static int content_x(void) { return WIN_X + WIN_PAD; }
-static int content_y(void) { return WIN_Y + UI_HEADER_H + WIN_PAD; }
-static int content_w(void) { return WIN_W - 2 * WIN_PAD; }
-
-static void draw_chrome(uint8_t *fb, int stride, const char *title) {
-    ui_fill_rect  (fb, stride, WIN_X, WIN_Y, WIN_W, WIN_H, UI_COLOR_BG);
-    ui_draw_border(fb, stride, WIN_X, WIN_Y, WIN_W, WIN_H, UI_COLOR_FG);
-    ui_draw_header(fb, stride, WIN_X, WIN_Y, WIN_W, title);
+/* The page: title line in reverse video, the key line at the bottom */
+static void chrome(uint8_t *fb, const char *title, const char *const keys[], int nkeys) {
+    mt_begin(fb, FG, BG, BORDER);
+    mt_fill(0, ROW_TITLE, MT_COLS, 1, ' ', BG, FG);
+    mt_print(1, ROW_TITLE, "FRANK MSX", BG, FG);
+    int len = (int)strlen(title);
+    if (len > MT_COLS - 12) len = MT_COLS - 12;
+    mt_printn(MT_COLS - 1 - len, ROW_TITLE, title, len, BG, FG);
+    mt_fkeys(keys, nkeys);
 }
 
-static void draw_footer(uint8_t *fb, int stride, const char *hint) {
-    int fy = WIN_Y + WIN_H - UI_LINE_H - WIN_PAD;
-    ui_fill_rect  (fb, stride, content_x(), fy, content_w(), UI_LINE_H, UI_COLOR_BG);
-    ui_draw_string(fb, stride, content_x(), fy + 1, hint, UI_COLOR_FG);
+static void hint(const char *s) { mt_field(1, ROW_HINT, s, MT_COLS - 2, HINT, BG); }
+
+/* One list row, `sel` in reverse video across the screen */
+static void row_text(int row, const char *s, bool sel, int fg) {
+    int f = sel ? BG : fg, b = sel ? FG : BG;
+    mt_putc(0, row, ' ', f, b);
+    mt_field(1, row, s, MT_COLS - 2, f, b);
+    mt_putc(MT_COLS - 1, row, ' ', f, b);
 }
 
-static void render_target_page(uint8_t *fb, int stride) {
-    draw_chrome(fb, stride, " frank-msx Loader ");
-    int y  = content_y() + 6;
-    int x  = content_x();
-    int cw = content_w();
+/* A label and its value on one row, the label's dots running up to it */
+static void row_pair(int row, const char *label, const char *value, int vcol, bool sel, int fg) {
+    int f = sel ? BG : fg, b = sel ? FG : BG;
+    mt_fill(0, row, MT_COLS, 1, ' ', f, b);
+    int n = mt_print(2, row, label, f, b);
+    for (int c = 2 + n + 1; c < vcol - 1; c++) mt_putc(c, row, '.', sel ? f : DIM, b);
+    mt_field(vcol, row, value, MT_COLS - 1 - vcol, f, b);
+}
 
+/* A dialog: a frame of MSX graphic characters in the middle */
+static int dialog(int w, int h, const char *title) {
+    int col = (MT_COLS - w) / 2, row = (MT_ROWS - h) / 2 - 1;
+    mt_box(col, row, w, h, title, FG, BG);
+    return row + 1;
+}
+
+static void scrollbar(int col, int row, int rows, int total, int first) {
+    if (total <= rows) return;
+    int thumb = rows * rows / total;
+    if (thumb < 1) thumb = 1;
+    int at = (rows - thumb) * first / (total - rows);
+    for (int r = 0; r < rows; r++)
+        mt_putc(col, row + r, r >= at && r < at + thumb ? MT_BLOCK : MT_V,
+                r >= at && r < at + thumb ? FG : DIM, BG);
+}
+
+static const char *base_name(const char *p) {
+    const char *s = strrchr(p, '/');
+    return s ? s + 1 : p;
+}
+
+static const char *const KEYS_TARGET[] = { "Ret Open", "Esc Close", "F12 Setup" };
+static const char *const KEYS_ACTION[] = { "Ret Do", "Esc Back" };
+static const char *const KEYS_FILE[]   = { "Ret Load", "Esc Back", "PgUp/PgDn" };
+static const char *const KEYS_OK[]     = { "Ret Ok" };
+static const char *const KEYS_YESNO[]  = { "Ret Yes", "Esc No" };
+static const char *const KEYS_SETUP[]  = { "<> Change", "Ret Apply", "Esc Close" };
+static const char *const KEYS_SAVE[]   = { "Ret Save", "Del Erase", "Esc Back" };
+static const char *const KEYS_LOAD[]   = { "Ret Load", "Del Erase", "Esc Back" };
+static const char *const KEYS_WAIT[]   = { "" };
+
+static void render_target_page(uint8_t *fb) {
+    chrome(fb, "Files", KEYS_TARGET, 3);
+    int row = ROW_FIRST + 1;
     for (int i = 0; i < TARGET_PAGE_ROWS; ++i) {
-        bool sel = (i == s_target);
-        uint8_t bg = sel ? UI_COLOR_ACCENT    : UI_COLOR_BG;
-        uint8_t fg = sel ? UI_COLOR_ACCENT_FG : UI_COLOR_FG;
-
-        /* Background + label on the left. */
-        ui_fill_rect(fb, stride, x, y, cw, UI_LINE_H, bg);
-        ui_draw_string(fb, stride, x + 2, y + 1, TARGET_LABELS[i], fg);
-
-        /* Right-hand hint:
-         *   cart / disk rows    -> currently-mounted filename or (empty)
-         *   save-state row      -> count of used slots
-         *   load-state row      -> same                                   */
-        const char *display = NULL;
         char buf[32];
+        const char *value;
+        int fg = FG;
         if (i < MSX_TARGET_COUNT) {
             const char *mounted = msx_mounted_name((msx_target_t)i);
-            if (mounted) {
-                const char *slash = strrchr(mounted, '/');
-                display = slash ? slash + 1 : mounted;
-            } else {
-                display = "(empty)";
-            }
+            value = mounted ? base_name(mounted) : "-";
+            if (!mounted) fg = FG;
         } else {
             int used = 0;
             for (int s = 0; s < MSX_STATE_SLOTS; ++s)
                 if (slot_used(s)) ++used;
-            snprintf(buf, sizeof(buf), "%d/%d used", used, MSX_STATE_SLOTS);
-            display = buf;
+            snprintf(buf, sizeof(buf), "%d of %d slots used", used, MSX_STATE_SLOTS);
+            value = i == TARGET_ROW_SAVE_STATE ? buf : "";
         }
-        int avail = cw - 2 - (int)strlen(TARGET_LABELS[i]) * UI_CHAR_W - 8;
-        int max_right = avail > 0 ? avail / UI_CHAR_W : 0;
-        int dlen = (int)strlen(display);
-        if (max_right < 3) max_right = 3;
-        int shown = (dlen <= max_right) ? dlen : max_right;
-        int dx = x + cw - 4 - shown * UI_CHAR_W;
-        ui_draw_string_truncated(fb, stride, dx, y + 1, display, max_right, fg);
-
-        y += UI_LINE_H + 2;
+        if (i == TARGET_ROW_SAVE_STATE) row++;   /* a gap before the states */
+        row_pair(row, TARGET_LABELS[i], value, 17, i == s_target, fg);
+        row++;
     }
-    draw_footer(fb, stride, "UP/DN  ENTER select  ESC exit");
+    row += 1;
+    char line[MT_COLS + 1];
+    snprintf(line, sizeof(line), "Running: %s %s, %s",
+             msx_settings_value_label(MSX_SETTING_MODEL),
+             msx_settings_value_label(MSX_SETTING_REGION),
+             msx_settings_value_label(MSX_SETTING_RAM));
+    mt_print(2, row, line, DIM, BG);
+    hint(s_target < MSX_TARGET_COUNT ? "Insert, change or eject" :
+         s_target == TARGET_ROW_SAVE_STATE ? "Save the machine as it is now" :
+                                             "Go back to a saved moment");
 }
 
-static void render_file_page(uint8_t *fb, int stride) {
-    char title[64];
-    snprintf(title, sizeof(title), " %s  %s ", TARGET_LABELS[s_target], msx_current_dir);
-    draw_chrome(fb, stride, title);
+/* MSX-DOS's DIR: the directory as A:\..., a line per entry, the size in
+ * bytes or <dir> */
+static void render_file_page(uint8_t *fb) {
+    char title[24];
+    snprintf(title, sizeof(title), "%s", TARGET_LABELS[s_target]);
+    chrome(fb, title, KEYS_FILE, 3);
+
+    char dir[MT_COLS + 8];
+    snprintf(dir, sizeof(dir), "A:%s", msx_current_dir);
+    for (char *p = dir; *p; p++) if (*p == '/') *p = '\\';
+    char line[MT_COLS + 1];
+    const char *shown = dir;
+    int max = MT_COLS - 15;
+    shown = mt_tail(shown, max);
+    snprintf(line, sizeof(line), "Directory of %s", shown);
+    mt_print(1, ROW_FIRST, line, FG, BG);
 
     bool has_parent = strcmp(msx_current_dir, "/") != 0;
     int total = msx_entry_count + (has_parent ? 1 : 0);
-    int y = content_y();
-    int max_chars = (content_w() - 12) / UI_CHAR_W;
-
+    const int top = ROW_FIRST + 2;
     if (total == 0) {
-        ui_draw_string(fb, stride, content_x(), y, "(empty)", UI_COLOR_FG);
-        ui_draw_string(fb, stride, content_x(), y + UI_LINE_H + 4,
-                       "Put ROMs and DSKs on the SD card", UI_COLOR_FG);
+        mt_print(2, top, "File not found", FG, BG);
+        mt_print(2, top + 2, "Put ROM, DSK and CAS files", DIM, BG);
+        mt_print(2, top + 3, "on the SD card under /MSX.", DIM, BG);
     } else {
-        int rows = (total < MAX_ROWS) ? total : MAX_ROWS;
-        for (int i = 0; i < rows; ++i) {
+        for (int i = 0; i < LIST_ROWS; ++i) {
             int row = s_scroll + i;
             if (row >= total) break;
             bool is_parent;
             int ei = list_row_to_entry(row, &is_parent);
-            const char *label;
-            char buf[MSX_MAX_FILENAME_LEN + 4];
-            if (is_parent) {
-                label = "..";
-            } else {
+            const char *name = "..";
+            char size[12] = "<dir>";
+            int fg = FG;
+            if (!is_parent) {
                 msx_entry_t *e = &msx_entries[ei];
-                if (e->kind == MSX_ENTRY_DIR) {
-                    snprintf(buf, sizeof(buf), "[%s]", e->name);
-                    label = buf;
-                } else {
-                    label = e->name;
+                name = e->name;
+                if (e->kind != MSX_ENTRY_DIR) {
+                    snprintf(size, sizeof(size), "%lu", (unsigned long)e->size);
+                    /* what cannot go into this slot, dimmed */
+                    if (!target_accepts((msx_target_t)s_target, e->kind)) fg = DIM;
                 }
             }
-            ui_draw_menu_item(fb, stride, content_x(), y, content_w() - 8,
-                              label, max_chars, row == s_file);
-            y += UI_LINE_H;
+            bool sel = row == s_file;
+            int f = sel ? BG : fg, b = sel ? FG : BG;
+            const int y = top + i;
+            mt_fill(0, y, MT_COLS - 1, 1, ' ', f, b);
+            mt_field(1, y, name, 27, f, b);
+            int sl = (int)strlen(size);
+            mt_print(MT_COLS - 2 - sl, y, size, f, b);
         }
-        if (msx_entry_count > MAX_ROWS) {
-            ui_draw_scrollbar(fb, stride,
-                              WIN_X + WIN_W - WIN_PAD - 4, content_y(),
-                              rows * UI_LINE_H,
-                              total, rows, s_scroll);
-        }
+        scrollbar(MT_COLS - 1, top, LIST_ROWS, total, s_scroll);
+        int files = 0, dirs = 0;
+        for (int i = 0; i < msx_entry_count; i++)
+            if (msx_entries[i].kind == MSX_ENTRY_DIR) dirs++; else files++;
+        snprintf(line, sizeof(line), "%5d file%s %5d dir%s", files, files == 1 ? " " : "s",
+                 dirs, dirs == 1 ? "" : "s");
+        mt_print(1, top + LIST_ROWS, line, FG, BG);
     }
-    draw_footer(fb, stride, "UP/DN PGUP/PGDN  ENTER  ESC back");
+    hint(s_target < MSX_TARGET_COUNT && (s_target == MSX_TARGET_CART_A || s_target == MSX_TARGET_CART_B)
+             ? "ROM files; the MSX restarts with it" :
+         s_target == MSX_TARGET_TAPE ? "CAS files; then RUN\"CAS:\"" :
+                                       "DSK files; the MSX goes on");
 }
 
-static void render_slot_action_page(uint8_t *fb, int stride) {
-    char title[48];
-    snprintf(title, sizeof(title), " %s ", TARGET_LABELS[s_target]);
-    draw_chrome(fb, stride, title);
+static void render_slot_action_page(uint8_t *fb) {
+    render_target_page(fb);
+    mt_fkeys(KEYS_ACTION, 2);
 
-    int x = content_x(), y = content_y();
-    int cw = content_w();
-    int max_chars = (cw - 4) / UI_CHAR_W;
-
-    /* Show the currently mounted filename, or "(empty)". */
-    const char *mounted = msx_mounted_name((msx_target_t)s_target);
-    char line[MSX_MAX_FILENAME_LEN + 32];
-    if (mounted) {
-        const char *slash = strrchr(mounted, '/');
-        snprintf(line, sizeof(line), "Loaded: %s", slash ? slash + 1 : mounted);
-    } else {
-        snprintf(line, sizeof(line), "Loaded: (empty)");
-    }
-    ui_draw_string_truncated(fb, stride, x, y, line, max_chars, UI_COLOR_FG);
-    y += UI_LINE_H + 4;
-
-    /* Build and render the dynamic action list. */
     slot_act_row_t rows[MAX_SLOT_ACTS];
     int n = build_slot_actions(rows);
     if (s_slot_action >= n) s_slot_action = n - 1;
     if (s_slot_action < 0)  s_slot_action = 0;
 
+    const int w = 30;
+    int row = dialog(w, n + 4, TARGET_LABELS[s_target]);
+    const int col = (MT_COLS - w) / 2 + 1;
+    const char *mounted = msx_mounted_name((msx_target_t)s_target);
+    mt_field(col + 1, row, mounted ? base_name(mounted) : "(empty)", w - 4, DIM, BG);
+    row += 2;
     for (int i = 0; i < n; ++i) {
-        ui_draw_menu_item(fb, stride, x, y, cw,
-                          rows[i].label, max_chars, i == s_slot_action);
-        y += UI_LINE_H + 1;
+        bool sel = i == s_slot_action;
+        int f = sel ? BG : FG, b = sel ? FG : BG;
+        mt_putc(col, row + i, ' ', f, b);
+        mt_field(col + 1, row + i, rows[i].label, w - 3, f, b);
     }
-
-    draw_footer(fb, stride, "UP/DN  ENTER  ESC back");
+    hint("");
 }
 
-static void render_settings_page(uint8_t *fb, int stride) {
-    draw_chrome(fb, stride, " Settings ");
+static void render_mapper_page(uint8_t *fb) {
+    render_file_page(fb);
+    mt_fkeys(KEYS_FILE, 2);
+    const int w = 30;
+    int row = dialog(w, MAPPER_CHOICE_COUNT + 4, "MegaROM mapper");
+    const int col = (MT_COLS - w) / 2 + 1;
+    mt_print(col + 1, row, "Auto works for most", DIM, BG);
+    row += 2;
+    for (int i = 0; i < MAPPER_CHOICE_COUNT; ++i) {
+        bool sel = i == s_mapper_row;
+        int f = sel ? BG : FG, b = sel ? FG : BG;
+        mt_putc(col, row + i, ' ', f, b);
+        mt_field(col + 1, row + i, MAPPER_CHOICES[i].label, w - 3, f, b);
+    }
+    hint("");
+}
 
-    int x = content_x(), y = content_y();
-    int cw = content_w();
+static void render_states_page(uint8_t *fb) {
+    bool save = s_state_action == 0;
+    chrome(fb, save ? "Save state" : "Load state", save ? KEYS_SAVE : KEYS_LOAD, 3);
+    mt_print(1, ROW_FIRST, save ? "Save the MSX as it is now to:" : "Go back to the MSX saved in:", FG, BG);
+    for (int i = 0; i < MSX_STATE_SLOTS; ++i) {
+        char label[16];
+        snprintf(label, sizeof(label), "Slot %d", i + 1);
+        row_pair(ROW_FIRST + 2 + i, label, slot_used(i) ? "saved" : "empty", 17,
+                 i == s_state_row, slot_used(i) ? FG : DIM);
+    }
+    hint("Saved under /MSX/STATE on the SD card");
+}
 
-    /* Scrolled window: draw SETTINGS_VISIBLE_ROWS rows starting at
-     * s_settings_scroll. Each row is either a setting, an "Apply"
-     * action row, or a "Back" action row. */
+static void render_states_confirm_delete(uint8_t *fb) {
+    render_states_page(fb);
+    mt_fkeys(KEYS_YESNO, 2);
+    int row = dialog(30, 5, "Erase");
+    char line[32];
+    snprintf(line, sizeof(line), "Erase slot %d?", s_state_row + 1);
+    mt_center(row, line, FG, BG);
+    mt_center(row + 1, "It cannot be undone.", DIM, BG);
+}
+
+/* Hints for the settings */
+static const char *setting_hint(int row) {
+    static char buf[MT_COLS + 1];
+    if (row == SETTINGS_APPLY_ROW)
+        return msx_settings_clock_pending() ? "Saves the clock and restarts the board"
+                                            : "Resets the MSX with these settings";
+    if (row == SETTINGS_BACK_ROW) return "Settings are saved to /MSX/msx.ini";
+    switch ((msx_setting_id_t)row) {
+        case MSX_SETTING_CPU:
+            if (msx_settings_clock_failed()) {
+                snprintf(buf, sizeof(buf), "%d MHz did not start; back to default",
+                         msx_settings_clock_failed());
+                return buf;
+            }
+            return "Apply restarts the board at this clock";
+        case MSX_SETTING_AUDIO:   return "Plays at once on the chosen output";
+        case MSX_SETTING_FRAMESKIP: return "Fewer frames drawn; the MSX keeps pace";
+        case MSX_SETTING_FIXEDFONT: return "/MSX/DEFAULT.FNT in place of the BIOS'";
+        default:
+            return msx_settings_needs_reset((msx_setting_id_t)row)
+                       ? "Takes effect with Apply (MSX resets)" : "Takes effect at once";
+    }
+}
+
+static void render_settings_page(uint8_t *fb) {
+    chrome(fb, "Settings", KEYS_SETUP, 3);
     int last = s_settings_scroll + SETTINGS_VISIBLE_ROWS;
     if (last > SETTINGS_TOTAL_ROWS) last = SETTINGS_TOTAL_ROWS;
-
     for (int i = s_settings_scroll; i < last; ++i) {
-        bool sel = (i == s_setting_row);
-        uint8_t bg = sel ? UI_COLOR_ACCENT : UI_COLOR_BG;
-        uint8_t fg = sel ? UI_COLOR_ACCENT_FG : UI_COLOR_FG;
-
+        const int row = ROW_FIRST + (i - s_settings_scroll);
+        bool sel = i == s_setting_row;
         if (i < MSX_SETTING_COUNT) {
-            ui_fill_rect(fb, stride, x, y, cw, UI_LINE_H, bg);
-            ui_draw_string(fb, stride, x + 2, y + 1,
-                           msx_settings_label((msx_setting_id_t)i), fg);
-
-            /* Value, right-aligned with chevrons hinting L/R cycles. */
-            const char *val = msx_settings_value_label((msx_setting_id_t)i);
-            int vlen = (int)strlen(val);
-            int vx = x + cw - 4 - (vlen + 2) * UI_CHAR_W;
-            if (sel) ui_draw_string(fb, stride, vx - UI_CHAR_W, y + 1, "<", fg);
-            ui_draw_string(fb, stride, vx, y + 1, val, fg);
-            if (sel) ui_draw_string(fb, stride, vx + vlen * UI_CHAR_W + 2, y + 1, ">", fg);
+            char value[24];
+            const char *v = msx_settings_value_label((msx_setting_id_t)i);
+            if (sel) snprintf(value, sizeof(value), "<%s>", v);
+            else snprintf(value, sizeof(value), " %s", v);
+            row_pair(row, msx_settings_label((msx_setting_id_t)i), value, 21, sel, FG);
         } else if (i == SETTINGS_APPLY_ROW) {
-            ui_draw_menu_item(fb, stride, x, y, cw,
-                              "Apply and Reset MSX",
-                              (cw - 4) / UI_CHAR_W, sel);
-        } else if (i == SETTINGS_BACK_ROW) {
-            ui_draw_menu_item(fb, stride, x, y, cw,
-                              "Back to MSX",
-                              (cw - 4) / UI_CHAR_W, sel);
+            char label[MT_COLS + 1];
+            if (msx_settings_clock_pending())
+                snprintf(label, sizeof(label), " Apply: restart at %s",
+                         msx_settings_value_label(MSX_SETTING_CPU));
+            else
+                snprintf(label, sizeof(label), " Apply and reset the MSX");
+            row_text(row, label, sel, FG);
+        } else {
+            row_text(row, " Back to the MSX", sel, FG);
         }
-        y += UI_LINE_H + 1;
     }
-
-    /* Scrollbar on the right when the list overflows. Minus one so it
-     * doesn't touch the row of dashes above the footer. */
-    if (SETTINGS_TOTAL_ROWS > SETTINGS_VISIBLE_ROWS) {
-        ui_draw_scrollbar(fb, stride,
-                          WIN_X + WIN_W - WIN_PAD - 4,
-                          content_y(),
-                          SETTINGS_VISIBLE_ROWS * (UI_LINE_H + 1) - 1,
-                          SETTINGS_TOTAL_ROWS,
-                          SETTINGS_VISIBLE_ROWS,
-                          s_settings_scroll);
-    }
-
-    draw_footer(fb, stride, "UP/DN PG  LEFT/RIGHT  ENTER  ESC");
+    scrollbar(MT_COLS - 1, ROW_FIRST, SETTINGS_VISIBLE_ROWS, SETTINGS_TOTAL_ROWS, s_settings_scroll);
+    hint(setting_hint(s_setting_row));
 }
 
-static void render_settings_confirm(uint8_t *fb, int stride) {
-    draw_chrome(fb, stride, " Reset required ");
-    int x = content_x(), y = content_y();
-    /* Keep each line under 40 chars so it fits in the content area
-     * (256px window - 2*6px padding = 244px, 40 glyphs at 6px each). */
-    ui_draw_string(fb, stride, x, y,
-        "New settings will reset the MSX.",    UI_COLOR_FG);
-    y += UI_LINE_H + 2;
-    ui_draw_string(fb, stride, x, y,
-        "All unsaved program state is lost.",  UI_COLOR_FG);
-    y += UI_LINE_H + 6;
-    ui_draw_string(fb, stride, x, y, "Continue?", UI_COLOR_FG);
-    draw_footer(fb, stride, "ENTER confirm  ESC cancel");
+static void render_settings_confirm(uint8_t *fb) {
+    render_settings_page(fb);
+    mt_fkeys(KEYS_YESNO, 2);
+    int row = dialog(32, 6, "Reset");
+    mt_center(row, "The MSX restarts with the", FG, BG);
+    mt_center(row + 1, "new settings; what it is", FG, BG);
+    mt_center(row + 2, "running now is lost. Reset?", FG, BG);
 }
 
-static void render_mapper_page(uint8_t *fb, int stride) {
-    draw_chrome(fb, stride, " MegaROM mapper ");
-    int x = content_x(), y = content_y();
-    int cw = content_w();
-    int max_chars = (cw - 4) / UI_CHAR_W;
-
-    ui_draw_string(fb, stride, x, y,
-        "Pick a mapper (Auto works for most).", UI_COLOR_FG);
-    y += UI_LINE_H + 4;
-
-    for (int i = 0; i < MAPPER_CHOICE_COUNT; ++i) {
-        ui_draw_menu_item(fb, stride, x, y, cw,
-                          MAPPER_CHOICES[i].label, max_chars,
-                          i == s_mapper_row);
-        y += UI_LINE_H + 1;
-    }
-    draw_footer(fb, stride, "UP/DN  ENTER  ESC back");
+static void render_message_page(uint8_t *fb) {
+    chrome(fb, "Files", KEYS_OK, 1);
+    int len = mt_len(s_msg);
+    int w = len + 6 < 24 ? 24 : len + 6;
+    if (w > MT_COLS) w = MT_COLS;
+    int row = dialog(w, 5, "Notice");
+    mt_center(row + 1, s_msg, FG, BG);
 }
 
-static void render_message_page(uint8_t *fb, int stride) {
-    draw_chrome(fb, stride, " Notice ");
-    int x = content_x(), y = content_y() + 10;
-    ui_draw_string_truncated(fb, stride, x, y, s_msg,
-                             (content_w() - 4) / UI_CHAR_W, UI_COLOR_FG);
-    draw_footer(fb, stride, "ENTER / ESC to continue");
+static void draw_busy(const char *message) {
+    uint8_t *fb = msx_video_back();
+    chrome(fb, "Working", KEYS_WAIT, 1);
+    const char *m = message ? message : "Please wait...";
+    int len = mt_len(m);
+    int w = len + 6 < 24 ? 24 : len + 6;
+    if (w > MT_COLS) w = MT_COLS;
+    int row = dialog(w, 5, "Please wait");
+    mt_center(row + 1, m, FG, BG);
 }
 
-void msx_ui_render(uint8_t *fb, int stride, int height) {
-    (void)height;
-    if (s_state == UI_HIDDEN) return;
-    /* Always redraw when the UI is visible so that any MSX-side pixels
-     * that might have leaked into the back buffer are overwritten. */
+uint8_t msx_ui_render(uint8_t *fb) {
     switch (s_state) {
-        case UI_SELECT_TARGET:    render_target_page(fb, stride);      break;
-        case UI_SLOT_ACTION:      render_slot_action_page(fb, stride); break;
-        case UI_SELECT_FILE:      render_file_page(fb, stride);        break;
-        case UI_SELECT_MAPPER:    render_mapper_page(fb, stride);      break;
-        case UI_STATES:           render_states_page(fb, stride);      break;
+        case UI_SELECT_TARGET:    render_target_page(fb);      break;
+        case UI_SLOT_ACTION:      render_slot_action_page(fb); break;
+        case UI_SELECT_FILE:      render_file_page(fb);        break;
+        case UI_SELECT_MAPPER:    render_mapper_page(fb);      break;
+        case UI_STATES:           render_states_page(fb);      break;
         case UI_STATES_CONFIRM_DELETE:
-                                  render_states_confirm_delete(fb, stride); break;
-        case UI_SETTINGS:         render_settings_page(fb, stride);    break;
-        case UI_SETTINGS_CONFIRM: render_settings_confirm(fb, stride); break;
-        case UI_BUSY:             draw_chrome(fb, stride, " Working... "); break;
-        case UI_MESSAGE:          render_message_page(fb, stride);     break;
-        default: break;
+                                  render_states_confirm_delete(fb); break;
+        case UI_SETTINGS:         render_settings_page(fb);    break;
+        case UI_SETTINGS_CONFIRM: render_settings_confirm(fb); break;
+        case UI_MESSAGE:          render_message_page(fb);     break;
+        case UI_BUSY:
+        default:                  draw_busy(NULL);             break;
     }
     s_dirty = false;
+    return (uint8_t)(MSX_UI_PAL + BORDER);
 }
