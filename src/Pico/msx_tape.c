@@ -78,6 +78,7 @@
  * block header scan, then fall through to a custom loop for speed. */
 typedef unsigned char byte;
 extern byte ChangeTape(const char *FileName);
+extern FILE *CasStream;
 extern void RewindTape(void);
 
 /* ---- Timing constants --------------------------------------------- */
@@ -387,6 +388,18 @@ void msx_tape_eject(void) {
     reset_wave_clock();
     /* Close the BIOS-side FILE handle too. */
     (void)ChangeTape(NULL);
+}
+
+void msx_tape_hold(bool on) {
+    static long pos = -1;
+    if (on) {
+        pos = CasStream ? ftell(CasStream) : -1;
+        if (pos >= 0) ChangeTape(NULL);
+    } else if (pos >= 0) {
+        if (!ChangeTape(s_tape.path)) printf("tape: '%s' cannot be opened again\n", s_tape.path);
+        else fseek(CasStream, pos, SEEK_SET);
+        pos = -1;
+    }
 }
 
 void msx_tape_rewind(void) {

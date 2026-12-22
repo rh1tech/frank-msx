@@ -12,6 +12,7 @@
  */
 
 #include "msx_loader.h"
+#include "msxinfo.h"
 #include "msx_platform.h"
 #include "msx_settings.h"
 #include "msx_tape.h"
@@ -49,44 +50,8 @@ static int ext_ieq(const char *ext, const char *want) {
     return *ext == 0 && *want == 0;
 }
 
-/* Well-known fMSX / system ROM filenames — never show these in the
- * loader, they're BIOS blobs, not user cartridges. Match is full-name
- * case-insensitive. */
-static const char *SYSTEM_ROMS[] = {
-    "MSX.ROM",
-    "MSX2.ROM",       "MSX2EXT.ROM",
-    "MSX2P.ROM",      "MSX2PEXT.ROM",
-    "DISK.ROM",
-    "KANJI.ROM",
-    "RS232.ROM",
-    "FMPAC.ROM",
-    "FMPAC16.ROM",
-    "PAINTER.ROM",
-    "MSXDOS2.ROM",
-    "GMASTER.ROM",    "GMASTER2.ROM",
-    "CMOS.ROM",
-    "CARTS.SHA",
-    "DEFAULT.FNT",
-    "DEFAULT.STA",
-    NULL,
-};
-
-static int name_ieq(const char *a, const char *b) {
-    while (*a && *b) {
-        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
-        ++a; ++b;
-    }
-    return *a == 0 && *b == 0;
-}
-
-static int is_system_rom(const char *name) {
-    for (const char **p = SYSTEM_ROMS; *p; ++p)
-        if (name_ieq(name, *p)) return 1;
-    return 0;
-}
-
 msx_entry_kind_t msx_classify(const char *name) {
-    if (is_system_rom(name)) return MSX_ENTRY_UNKNOWN;
+    if (msxinfo_system_file(name)) return MSX_ENTRY_UNKNOWN;   /* the BIOS, not cartridges */
 
     const char *dot = strrchr(name, '.');
     if (!dot || !dot[1]) return MSX_ENTRY_UNKNOWN;
@@ -358,6 +323,23 @@ int msx_mount_entry_with_mapper(int idx, msx_target_t target, int mapper,
 
 int msx_mount_entry(int idx, msx_target_t target, bool reset_after_cart) {
     return msx_mount_entry_with_mapper(idx, target, MAP_GUESS, reset_after_cart);
+}
+
+int msx_mount_path(const char *path, msx_target_t target, int mapper,
+                   bool reset_after_cart) {
+    const char *slash = strrchr(path, '/');
+    const size_t n = slash ? (size_t)(slash - path) : 0;
+    if (!slash || !slash[1] || n >= sizeof(msx_current_dir) ||
+        strlen(slash + 1) >= MSX_MAX_FILENAME_LEN)
+        return -1;
+    ensure_entry_table();
+    if (!msx_entries) return -1;
+    if (!n) strcpy(msx_current_dir, "/");
+    else { memcpy(msx_current_dir, path, n); msx_current_dir[n] = 0; }
+    strcpy(msx_entries[0].name, slash + 1);
+    msx_entries[0].kind = msx_classify(slash + 1);
+    msx_entry_count = 1;
+    return msx_mount_entry_with_mapper(0, target, mapper, reset_after_cart);
 }
 
 int msx_eject(msx_target_t target) {

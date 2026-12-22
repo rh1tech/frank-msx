@@ -50,6 +50,8 @@ enum {
 void mt_install_palette(void);
 /* The MSX font from the first BIOS ROM found in /MSX; false: built-in. */
 bool mt_load_font(void);
+/* That font: 256 characters of 8 rows, bit 7 on the left, 6 pixels wide */
+const uint8_t *mt_font(void);
 
 /* Start a screen in `fb`: all border, the 212-line text area in `bg`. */
 void mt_begin(uint8_t *fb, int fg, int bg, int border);

@@ -25,6 +25,7 @@
 #define MSX_VIDEO_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define MSX_FB_WIDTH   256
@@ -50,5 +51,24 @@ void msx_video_set_rgb(uint8_t idx, uint32_t rgb);
 void msx_video_commit(void);
 
 uint32_t msx_video_frames(void);
+/* Until the next vertical blank (at most 40 ms) */
+void msx_video_wait_vsync(void);
+
+/* Frame buffer i (0..2), FRAME bytes, or NULL: msx_mem.c lends them */
+uint8_t *msx_video_frame(int i, size_t *n);
+
+/* The menus' 640x480 (on) or the MSX's picture (off), from a vertical
+ * blank through a black palette; their rows are msx_mem.c's, halved where
+ * the output has no 640x480. false: no menus. */
+bool msx_video_set_menus(bool on);
+/* the menus' 256 colours (RGB triplets), from the next vertical blank */
+void msx_video_set_menus_rgb(const uint8_t *rgb);
+/* The frame on screen (MSX_FB_WIDTH x MSX_FB_HEIGHT), wherever it is
+ * (msx_mem.c), its border colour, and the 256 colours it is shown in */
+const uint8_t *msx_video_shot(uint8_t *border);
+const uint8_t *msx_video_rgb(void);
+/* The CRT look on the MSX's picture (frank-sdk's FRANK_CRT_*), HSTX HDMI */
+bool msx_video_crt_available(void);
+void msx_video_set_crt(int mode, int strength);
 
 #endif /* MSX_VIDEO_H */

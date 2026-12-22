@@ -1,5 +1,6 @@
 # Build Directory
 build/
+build-*/
 bin/
 
 # Binary and Object Files

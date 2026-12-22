@@ -32,6 +32,7 @@
 #include "EMULib.h"
 #include "msx_boot.h"
 #include "msx_loader.h"
+#include "msx_menu.h"
 #include "msx_platform.h"
 #include "msx_psram.h"
 #include "msx_settings.h"
@@ -59,8 +60,8 @@ static void cmd_perf_reset(const char *args) {
 }
 
 /* "msx-key NAME [down|up]": a key as if typed (a tap held for three
- * frames without the second word). NAME: f11 f12 up down left right enter escape space tab
- * delete pgup pgdn, a letter or a digit, or a HID usage as 0xNN. */
+ * frames without the second word). NAME: f11 f12 up down left right enter
+ * escape space tab delete insert home backspace pgup pgdn, a letter or a digit, or a HID usage as 0xNN. */
 static void cmd_key(const char *args) {
     char name[16] = "", edge[8] = "";
     if (sscanf(args, "%15s %7s", name, edge) < 1) {
@@ -70,7 +71,8 @@ static void cmd_key(const char *args) {
     static const struct { const char *name; uint8_t hid; } keys[] = {
         {"f11", 0x44}, {"f12", 0x45}, {"up", 0x52}, {"down", 0x51}, {"left", 0x50},
         {"right", 0x4F}, {"enter", 0x28}, {"escape", 0x29}, {"esc", 0x29},
-        {"space", 0x2C}, {"tab", 0x2B}, {"delete", 0x4C}, {"pgup", 0x4B},
+        {"space", 0x2C}, {"tab", 0x2B}, {"delete", 0x4C}, {"insert", 0x49},
+        {"home", 0x4A}, {"backspace", 0x2A}, {"pgup", 0x4B},
         {"pgdn", 0x4E}, {"f1", 0x3A}, {"f2", 0x3B}, {"f3", 0x3C}, {"f4", 0x3D},
         {"f5", 0x3E}, {"shift", 0xE1}, {"ctrl", 0xE0}, {"graph", 0xE2},
     };
@@ -96,7 +98,7 @@ static void cmd_key(const char *args) {
 
 /* "msx-cart /dir/game.rom": into cartridge slot A, the MSX reset */
 static void cmd_cart(const char *args) {
-    if (msx_ui_is_visible()) { printf("msx: close the menu first\n"); return; }
+    if (msx_ui_is_visible() || msx_menu_is_open()) { printf("msx: close the menu first\n"); return; }
     const char *slash = strrchr(args, '/');
     if (!slash || !slash[1] || (size_t)(slash - args) >= sizeof(msx_current_dir)) {
         printf("msx: expected /directory/game.rom\n");
@@ -199,7 +201,9 @@ int main(void) {
     frank_console_add("msx-ls", cmd_ls, "[/DIR]: a folder of the SD card");
     frank_console_add("msx-audio", cmd_audio, "sound frames written, dropped, played");
 
-    msx_boot_welcome(8000);
+    /* the 640x480 menus (with PSRAM), else the SCREEN 0 ones */
+    if (msx_menu_init()) msx_menu_welcome();
+    else msx_boot_welcome(8000);
 
     /* Without PSRAM only MSX1 runs (see ResetMSX), so only MSX.ROM is
      * required. */

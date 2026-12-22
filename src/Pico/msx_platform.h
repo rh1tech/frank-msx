@@ -21,6 +21,12 @@ void platform_key(uint8_t hid, bool down);
 /* Pressed now, let go three frames later */
 void platform_key_tap(uint8_t hid);
 
+/* The 640x480 menus' keys (ui_hal_pico.c): while the mode is on, every key
+ * (keyboards and the console's) goes to their queue, none to the MSX */
+void platform_set_ui_mode(bool on);
+void platform_ui_poll(void);
+bool platform_ui_key(uint8_t *hid, bool *down);   /* the next event; false: none */
+
 /* The MSX was just reset: start it without the disk ROM (SHIFT held
  * through its start-up check) */
 void platform_boot_without_disk(void);

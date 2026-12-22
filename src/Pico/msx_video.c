@@ -15,9 +15,11 @@
 #include <string.h>
 
 #include "pico.h"
+#include "pico/time.h"
 #include "hardware/sync.h"
 #include "frank/platform.h"
 #include "frank/video.h"
+#include "msx_mem.h"
 
 #define OUT_W   FRANK_VIDEO_W                        /* 320 */
 #define OUT_H   FRANK_VIDEO_H                        /* 240 */
@@ -45,7 +47,30 @@ static volatile uint32_t shown_frames;
 /* One output row: the backends turn it into pixels inside the callback. */
 static uint8_t line[OUT_W] __attribute__((aligned(4)));
 
+/* the menus' 640x480: their rows are msx_mem.c's; an output without
+ * 640x480 shows them halved, each pixel the brightest of its 2x2 */
+#define UI_W 640
+#define UI_H 480
+static volatile bool ui_on, ui_half;
+static uint8_t ui_lum[256];
+static uint8_t half_row[2][UI_W / 2] __attribute__((aligned(4)));
+
+static const uint8_t *__not_in_flash_func(ui_row)(uint32_t row) {
+    if (!ui_half) return row < UI_H ? msx_mem_row((int)row) : NULL;
+    if (row >= UI_H / 2) return NULL;
+    const uint8_t *a = msx_mem_row(2 * (int)row), *b = msx_mem_row(2 * (int)row + 1);
+    uint8_t *d = half_row[row & 1];
+    for (int x = 0; x < UI_W / 2; x++, a += 2, b += 2) {
+        uint8_t p = a[0], q = a[1], r = b[0], t = b[1];
+        if (ui_lum[q] > ui_lum[p]) p = q;
+        if (ui_lum[t] > ui_lum[r]) r = t;
+        d[x] = ui_lum[r] > ui_lum[p] ? r : p;
+    }
+    return d;
+}
+
 static const uint8_t *__not_in_flash_func(msx_row)(uint32_t row) {
+    if (ui_on) return ui_row(row);
     const uint32_t fill = front_border * 0x01010101u;
     uint32_t *d = (uint32_t *)line;
     const int y = (int)row - TOP;
@@ -143,7 +168,86 @@ void msx_video_set_rgb(uint8_t idx, uint32_t rgb) {
 
 void msx_video_commit(void) {
     palette_dirty = false;
-    frank_video_set_palette(palette, 3);
+    if (!ui_on) frank_video_set_palette(palette, 3);
 }
 
 uint32_t msx_video_frames(void) { return shown_frames; }
+
+uint8_t *msx_video_frame(int i, size_t *n) {
+    if (n) *n = FRAME_BYTES;
+    return i >= 0 && i < nframes ? frames[i] : NULL;
+}
+
+void msx_video_wait_vsync(void) {
+    const uint32_t f = shown_frames;
+    const absolute_time_t until = make_timeout_time_ms(40);
+    while (shown_frames == f && !time_reached(until)) tight_loop_contents();
+}
+
+/* ---- the menus' 640x480 ---- */
+
+bool msx_video_set_menus(bool on) {
+    if (on == ui_on) return true;
+    static const uint8_t black[256 * 3];
+    frank_video_set_palette(black, 3);
+    msx_video_wait_vsync();
+    bool half = false;
+    if (!frank_video_set_mode(on ? UI_W : FRANK_VIDEO_W, on ? UI_H : FRANK_VIDEO_H)) {
+        if (!on || !frank_video_set_mode(FRANK_VIDEO_W, FRANK_VIDEO_H)) {
+            frank_video_set_palette(palette, 3);
+            return false;
+        }
+        half = true;
+    }
+    ui_half = half;
+    ui_on = on;
+    msx_video_wait_vsync();
+    msx_video_wait_vsync();   /* PIO HDMI takes the mode at a frame's start: done with its tables */
+    if (!on) {
+        palette_dirty = false;
+        frank_video_set_palette(palette, 3);
+    }
+    return true;
+}
+
+void msx_video_set_menus_rgb(const uint8_t *pal) {
+    for (int i = 0; i < 256; i++) {
+        const uint8_t *c = pal + i * 3;
+        ui_lum[i] = (uint8_t)((c[0] * 77 + c[1] * 150 + c[2] * 29) >> 8);
+    }
+    if (ui_on) frank_video_set_palette(pal, 3);
+}
+
+/* the frame on the screen, wherever it is (msx_mem.c), with its border */
+const uint8_t *msx_video_shot(uint8_t *border) {
+    if (border) *border = front_border;
+    return msx_mem_aside(frames[front]);
+}
+
+const uint8_t *msx_video_rgb(void) { return palette; }
+
+bool msx_video_crt_available(void) {
+#if FRANK_VIDEO_CRT
+    return !strcmp(frank_video_backend(), "hstx");
+#else
+    return false;
+#endif
+}
+
+void msx_video_set_crt(int mode, int strength) {
+#if FRANK_VIDEO_CRT
+    if (msx_video_crt_available()) {
+        frank_video_set_crt(mode, strength);
+        if (!ui_on) frank_video_set_palette(palette, 3);
+    }
+#else
+    (void)mode, (void)strength;
+#endif
+}
+
+/* PIO HDMI's 640x480 tables: the last frame's tail, kept out of the menus' rows */
+void *frank_video_hires_memory(size_t n) {
+    size_t have = 0;
+    void *p = msx_mem_spare(&have);
+    return have >= n ? p : NULL;
+}

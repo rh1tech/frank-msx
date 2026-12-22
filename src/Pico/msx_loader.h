@@ -105,4 +105,8 @@ int msx_disk_flush_if_dirty(int drv);
 int msx_mount_entry_with_mapper(int idx, msx_target_t target, int mapper,
                                 bool reset_after_cart);
 
+/* The same for a file by its path (the 640x480 menus' browser). */
+int msx_mount_path(const char *path, msx_target_t target, int mapper,
+                   bool reset_after_cart);
+
 #endif /* MSX_LOADER_H */

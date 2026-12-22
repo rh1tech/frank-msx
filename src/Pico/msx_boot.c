@@ -68,6 +68,8 @@ static const char *video_name(void) {
     return "VGA";
 #elif FRANK_VIDEO_OUT_COMPOSITE
     return "Composite";
+#elif FRANK_VIDEO_OUT_CVBS
+    return "Composite, one pin";
 #elif FRANK_VIDEO_HDMI_MURM
     return "DVI";
 #else

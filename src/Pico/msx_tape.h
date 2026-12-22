@@ -59,6 +59,11 @@ int msx_tape_mount(const char *path);
  * CasStream. Idempotent. */
 void msx_tape_eject(void);
 
+/* While the menus are shown: the BIOS side's file closed, so that the
+ * browser can read it (FatFs locks a file open for writing), and opened
+ * again where it was. */
+void msx_tape_hold(bool on);
+
 /* Rewind to the start of the current tape. No-op if no tape mounted. */
 void msx_tape_rewind(void);
 

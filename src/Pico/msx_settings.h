@@ -96,6 +96,9 @@ typedef struct {
                           * custom loaders that bypass BIOS tape traps
                           * actually need this. Kept off the F12 menu
                           * and exposed only on the F11 tape slot page. */
+    uint8_t crt;         /* the CRT look: 0 off, 1 scanlines, 2 aperture grille */
+    uint8_t crt_strength;/* 0..10: how dark its lines are */
+    uint8_t welcome;     /* 0/1 — the welcome screen at power-on */
     uint16_t cpu_mhz;    /* saved CPU clock; 0: the image's own */
     uint8_t  clock_try;  /* 1 while a boot at cpu_mhz is under way */
 } msx_settings_t;
@@ -137,6 +140,10 @@ void msx_settings_request_reset_current(void);
 
 /* Start the saved sound output (44.1 kHz); false: the board has none. */
 bool msx_settings_audio_start(void);
+/* This board and build have this output (msx_audio_mode_t) */
+bool msx_settings_audio_available(uint8_t mode);
+/* g_settings.audio_mode and volume put to work */
+void msx_settings_audio_switch(void);
 /* From the input poll: after DEL at power-on (DVI), the sound off HDMI */
 void msx_settings_dvi_check(void);
 /* The output playing, as named on the menu ("HDMI", "I2S", ...). */
@@ -151,6 +158,10 @@ bool msx_settings_boot_clock(void);
 void msx_settings_boot_ok(void);
 /* The clock picked in the menu differs from the one running. */
 bool msx_settings_clock_pending(void);
+/* The clock picked (MHz), and one of those this build can run */
+int  msx_settings_clock_pick(void);
+void msx_settings_set_clock_pick(int mhz);
+bool msx_settings_clock_fits(int mhz);
 /* Save the picked clock and restart the board on it. */
 void msx_settings_clock_restart(void);
 /* The clock that did not start at the last boot (MHz), or 0. */
@@ -165,5 +176,8 @@ bool msx_settings_load(void);
 
 /* Serialise g_settings to /MSX/msx.ini. Returns true on success. */
 bool msx_settings_save(void);
+
+/* Dirty disks, cartridge SRAM and the clock chip's memory to the card. */
+void msx_settings_flush_all(void);
 
 #endif /* MSX_SETTINGS_H */

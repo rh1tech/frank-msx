@@ -157,6 +157,14 @@ bool mt_load_font(void) {
     return false;
 }
 
+const uint8_t *mt_font(void) {
+    if (!font_ready) {
+        builtin_font();
+        font_ready = true;
+    }
+    return font[0];
+}
+
 void mt_begin(uint8_t *buffer, int fg, int bg, int border) {
     if (!font_ready) {
         builtin_font();

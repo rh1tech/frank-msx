@@ -39,6 +39,7 @@
 #include "frank/platform.h"
 
 #include "msx_platform.h"
+#include "msx_menu.h"
 #include "msx_ui.h"
 #include "msx_settings.h"
 #include "msx_tape.h"
@@ -638,12 +639,33 @@ static uint32_t     s_menu_repeat_at;
 static bool s_alt_down   = false;
 static bool s_shift_down = false;   /* Host Shift — used by remapper */
 
+/* The 640x480 menus (msx_menu.c): while they are shown every key goes to
+ * their queue; asked for, they open in Joystick(). */
+static bool s_ui_mode;
+static struct { uint8_t hid; bool down; } s_ui_q[32];
+static uint8_t s_ui_w, s_ui_r;
+static uint8_t s_menu_wanted;          /* 1: the menu, 2: the files */
+
+static void open_menu(bool files) {
+    if (msx_menu_available()) s_menu_wanted = files ? 2 : 1;
+    else if (files) msx_ui_toggle();   /* no PSRAM: the SCREEN 0 menus */
+    else msx_ui_toggle_settings();
+}
+
 /* Dispatch a single key event (press/release): USB and PS/2 alike. */
 static void handle_key_event(int pressed, unsigned char sc) {
     /* Track modifier keys before anything else. */
     if (sc == PSC_LCtrl  || sc == PSC_RCtrl)  s_ctrl_down  = pressed;
     if (sc == PSC_LAlt   || sc == PSC_RAlt)   s_alt_down   = pressed;
     if (sc == PSC_LShift || sc == PSC_RShift) s_shift_down = pressed;
+
+    if (s_ui_mode) {
+        if ((uint8_t)(s_ui_w - s_ui_r) < 32) {
+            s_ui_q[s_ui_w % 32].hid = sc;
+            s_ui_q[s_ui_w++ % 32].down = pressed;
+        }
+        return;
+    }
 
     /* Ctrl+Alt+Del -> MSX hard reset. Route through the settings
      * layer so any dirty disks / SRAM get flushed before reset. */
@@ -659,14 +681,9 @@ static void handle_key_event(int pressed, unsigned char sc) {
         return;
     }
 
-    /* F11 toggles the loader overlay (also hosts the save-state
-     * actions), F12 the Settings dialog. */
-    if (sc == PSC_F11) {
-        if (pressed) msx_ui_toggle();
-        return;
-    }
-    if (sc == PSC_F12) {
-        if (pressed) msx_ui_toggle_settings();
+    /* F11: the files; F12: the menu (without PSRAM: the settings) */
+    if (sc == PSC_F11 || sc == PSC_F12) {
+        if (pressed) open_menu(sc == PSC_F11);
         return;
     }
 
@@ -740,15 +757,20 @@ static unsigned int pad_to_btn(uint32_t p) {
     return m;
 }
 
-/* The menus from a gamepad: Select+Start opens and closes the file
- * manager; in a menu the D-pad is the arrows, A (south) Enter, B (east)
- * Escape. The MSX does not see the pad meanwhile. */
+/* The menus from a gamepad: Select+Start or Home opens the menu. Without
+ * PSRAM Select+Start opens and closes the file manager; in it the D-pad is
+ * the arrows, A (south) Enter, B (east) Escape. The MSX does not see the
+ * pad meanwhile. */
 static uint32_t s_pad_last;
 
 static void pad_menu(uint32_t pad) {
     const uint32_t pressed = pad & ~s_pad_last;
     s_pad_last = pad;
     const uint32_t combo = FRANK_PAD_SELECT | FRANK_PAD_START;
+    if (msx_menu_available()) {
+        if (((pad & combo) == combo && (pressed & combo)) || (pressed & FRANK_PAD_HOME)) open_menu(false);
+        return;
+    }
     if ((pad & combo) == combo && (pressed & combo)) {
         msx_ui_toggle();
         return;
@@ -812,6 +834,37 @@ void platform_key_tap(uint8_t hid) {
     handle_key_event(true, hid);
     s_tap_hid = hid;
     s_tap_frames = 3;
+}
+
+/* ---- the 640x480 menus' keys (ui_hal_pico.c) ---- */
+
+void platform_ui_poll(void) {
+    if (s_tap_frames && !--s_tap_frames) handle_key_event(false, s_tap_hid);
+    frank_input_poll();
+    frank_key_t ev;
+    while (frank_input_key(&ev)) handle_key_event(ev.down, ev.key);
+    int dx, dy, wheel;
+    uint8_t buttons;
+    (void)frank_input_mouse(&dx, &dy, &wheel, &buttons);   /* moved over a menu: not the MSX's */
+}
+
+bool platform_ui_key(uint8_t *hid, bool *down) {
+    if (s_ui_r == s_ui_w) return false;
+    *hid = s_ui_q[s_ui_r % 32].hid;
+    *down = s_ui_q[s_ui_r++ % 32].down;
+    return true;
+}
+
+/* On either side nothing is held: a key's release may go to the other */
+void platform_set_ui_mode(bool on) {
+    s_ui_mode = on;
+    s_ui_r = s_ui_w = 0;
+    s_tap_frames = 0;
+    s_menu_wanted = 0;
+    memset((void *)XKeyState, 0xFF, sizeof XKeyState);
+    memset((void *)KeyState, 0xFF, sizeof KeyState);
+    memset(s_jp_remap_held, 0, sizeof s_jp_remap_held);
+    s_pad_last = 0xFFFFFFFFu;   /* the buttons held now are not presses */
 }
 
 unsigned int GetJoystick(void) {
@@ -891,6 +944,17 @@ static void wait_frame(uint32_t frame_cycles) {
  * here, a frame at a time, until it closes. */
 static bool s_skip_present;
 
+static void after_menu(void) {
+    /* fMSX goes on in a new back buffer; the frame it is in the middle
+     * of is not shown (its top half was never drawn) */
+    NormScreen.Data = (pixel *)msx_video_back();
+    XBuf = NormScreen.Data;
+    s_skip_present = true;
+    /* no catching up on the time the menu was open */
+    if (g_sync_hz > 0) SetSyncTimer(g_sync_hz);
+    frame_end_us = 0;
+}
+
 static void menu_loop(void) {
     while (msx_ui_is_visible()) {
         uint8_t border = msx_ui_render(msx_video_back());
@@ -907,14 +971,7 @@ static void menu_loop(void) {
         }
     }
     s_menu_held = 0;
-    /* fMSX goes on in a new back buffer; the frame it is in the middle
-     * of is not shown (its top half was never drawn) */
-    NormScreen.Data = (pixel *)msx_video_back();
-    XBuf = NormScreen.Data;
-    s_skip_present = true;
-    /* no catching up on the time the menu was open */
-    if (g_sync_hz > 0) SetSyncTimer(g_sync_hz);
-    frame_end_us = 0;
+    after_menu();
 }
 
 unsigned int Joystick(void) {
@@ -934,6 +991,12 @@ unsigned int Joystick(void) {
 
     /* Drive the host poll + update g_joy_mask[]. */
     (void)GetJoystick();
+    if (s_menu_wanted) {
+        msx_menu_run(s_menu_wanted == 2);
+        s_menu_wanted = 0;
+        g_joy_mask[0] = g_joy_mask[1] = 0;
+        after_menu();
+    }
     if (msx_ui_is_visible()) menu_loop();
 
     /* Copy the accumulated key state into the MSX matrix. */

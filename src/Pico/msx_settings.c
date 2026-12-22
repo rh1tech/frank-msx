@@ -20,6 +20,7 @@
 #include "MSX.h"
 #include "ff.h"
 #include "msx_psram.h"
+#include "msx_video.h"
 
 #include "hardware/clocks.h"
 #include "hardware/vreg.h"
@@ -53,6 +54,8 @@ msx_settings_t g_settings = {
     .fmpac        = 1,                 /* try to load FMPAC.ROM on boot */
     .cheats       = 0,
     .turbo_tape   = 0,                 /* real-time tape waveform off */
+    .crt_strength = 5,
+    .welcome      = 1,
 };
 
 /* ---- value tables ---------------------------------------------------- */
@@ -100,7 +103,7 @@ static const uint8_t AUDIO_CYCLE[] = {
 };
 #define AUDIO_CYCLE_LEN ((int)(sizeof(AUDIO_CYCLE) / sizeof(AUDIO_CYCLE[0])))
 
-static bool audio_available(uint8_t mode) {
+bool msx_settings_audio_available(uint8_t mode) {
     if (mode >= MSX_AUDIO_COUNT) return false;
     if (mode == MSX_AUDIO_DISABLED || mode == MSX_AUDIO_AUTO) return true;
     /* frank-sdk offers HDMI sound only where the picture is HDMI */
@@ -110,14 +113,14 @@ static bool audio_available(uint8_t mode) {
 static int  audio_started = -1;   /* the frank_audio output playing */
 
 bool msx_settings_audio_start(void) {
-    if (!audio_available(g_settings.audio_mode))
+    if (!msx_settings_audio_available(g_settings.audio_mode))
         g_settings.audio_mode = MSX_AUDIO_AUTO;
     audio_started = frank_audio_init(AUDIO_OUT[g_settings.audio_mode], 44100);
     frank_audio_set_volume(16u - g_settings.volume);
     return audio_started >= 0;
 }
 
-static void audio_switch(void) {
+void msx_settings_audio_switch(void) {
     if (audio_started < 0) return;
     int out = frank_audio_switch(AUDIO_OUT[g_settings.audio_mode], 44100);
     if (out >= 0) audio_started = out;
@@ -133,7 +136,7 @@ void msx_settings_dvi_check(void) {
     done = true;
     if (g_settings.audio_mode != MSX_AUDIO_HDMI) return;
     g_settings.audio_mode = MSX_AUDIO_AUTO;
-    audio_switch();
+    msx_settings_audio_switch();
     msx_settings_save();
     printf("msx: DEL at power-on: the sound on Auto, saved\n");
 }
@@ -166,7 +169,10 @@ static int running_mhz(void) { return (int)(clock_get_hz(clk_sys) / 1000000); }
 /* The clocks this build can run: 640x480 wants a multiple of 126 MHz, PIO
  * HDMI and DVI (murm) a multiple of 252, composite 504, and PIO-USB a
  * multiple of 12 (378 is not one). */
-static bool clock_fits(int mhz) {
+bool msx_settings_clock_fits(int mhz) {
+#if FRANK_VIDEO_OUT_CVBS
+    return mhz == FRANK_CPU_MHZ;   /* on the subcarrier: the build's only */
+#endif
     if (mhz != 252 && mhz != 378 && mhz != 504) return false;
 #if FRANK_VIDEO_OUT_COMPOSITE
     if (mhz != 504) return false;
@@ -182,7 +188,7 @@ static bool clock_fits(int mhz) {
 }
 
 bool msx_settings_boot_clock(void) {
-    if (g_settings.cpu_mhz == FRANK_CPU_MHZ || !clock_fits(g_settings.cpu_mhz))
+    if (g_settings.cpu_mhz == FRANK_CPU_MHZ || !msx_settings_clock_fits(g_settings.cpu_mhz))
         g_settings.cpu_mhz = 0;   /* the image's own clock: nothing to override */
     cpu_pick = g_settings.cpu_mhz ? g_settings.cpu_mhz : running_mhz();
     if (!g_settings.cpu_mhz || g_settings.cpu_mhz == running_mhz())
@@ -223,11 +229,12 @@ void msx_settings_boot_ok(void) {
     msx_settings_save();
 }
 
+int  msx_settings_clock_pick(void) { return cpu_pick ? cpu_pick : running_mhz(); }
+void msx_settings_set_clock_pick(int mhz) { cpu_pick = mhz; }
+
 bool msx_settings_clock_pending(void) { return cpu_pick && cpu_pick != running_mhz(); }
 
 int msx_settings_clock_failed(void) { return clock_failed; }
-
-extern void msx_settings_flush_all(void);
 
 void msx_settings_clock_restart(void) {
     /* the image's own clock is stored as "none", so a 504 MHz image
@@ -245,7 +252,7 @@ static void step_clock(int delta) {
     if (i == CPU_CLOCK_COUNT) i = 0;
     for (int n = 0; n < CPU_CLOCK_COUNT; n++) {
         i = (i + CPU_CLOCK_COUNT + delta) % CPU_CLOCK_COUNT;
-        if (clock_fits(CPU_CLOCKS[i])) break;
+        if (msx_settings_clock_fits(CPU_CLOCKS[i])) break;
     }
     cpu_pick = CPU_CLOCKS[i];
 }
@@ -256,7 +263,7 @@ static void step_clock(int delta) {
 static void clamp_to_hardware(void) {
     /* An msx.ini written by another board's build on a shared SD card may
      * name an output this one lacks */
-    if (!audio_available(g_settings.audio_mode))
+    if (!msx_settings_audio_available(g_settings.audio_mode))
         g_settings.audio_mode = MSX_AUDIO_AUTO;
     if (g_settings.volume > 16) g_settings.volume = 16;
     if (psram_present()) return;
@@ -406,10 +413,10 @@ void msx_settings_step(msx_setting_id_t id, int delta) {
                 if (AUDIO_CYCLE[i] == g_settings.audio_mode) { idx = i; break; }
             for (int i = 0; i < AUDIO_CYCLE_LEN; i++) {
                 idx = (idx + AUDIO_CYCLE_LEN + delta) % AUDIO_CYCLE_LEN;
-                if (audio_available(AUDIO_CYCLE[idx])) break;
+                if (msx_settings_audio_available(AUDIO_CYCLE[idx])) break;
             }
             g_settings.audio_mode = AUDIO_CYCLE[idx];
-            audio_switch();
+            msx_settings_audio_switch();
             break;
         }
         case MSX_SETTING_VOLUME: {
@@ -463,6 +470,8 @@ void msx_settings_apply_visual(void) {
      * TAPION traps work unmolested; flip on for games with custom
      * loaders that poll PSG[14] bit 7 directly. */
     msx_tape_set_waveform_enabled(g_settings.turbo_tape != 0);
+
+    msx_video_set_crt(g_settings.crt, g_settings.crt_strength);
 }
 
 /* ---- compose + apply ------------------------------------------------- */
@@ -597,6 +606,9 @@ static const ini_field_t INI_FIELDS[] = {
     { "fmpac",        &g_settings.fmpac,       2  },
     { "cheats",       &g_settings.cheats,      2  },
     { "turbo_tape",   &g_settings.turbo_tape,  2  },
+    { "crt",          &g_settings.crt,         3  },
+    { "crt_strength", &g_settings.crt_strength, 11 },
+    { "welcome",      &g_settings.welcome,     2  },
 };
 #define INI_FIELD_COUNT ((int)(sizeof(INI_FIELDS)/sizeof(INI_FIELDS[0])))
 
