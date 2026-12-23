@@ -84,6 +84,13 @@ byte ExitNow     = 0;              /* 1 = Exit the emulator  */
 
 /** Main hardware: CPU, RAM, VRAM, mappers *******************/
 Z80 CPU;                           /* Z80 CPU state and regs */
+#ifdef MSX_Z80_CORE                /* frank-msx: z80-core (Z80Core.c) */
+#define MapChanged() Z80Map()
+#define IRQChanged() Z80Line(CPU.IRequest)
+#else
+#define MapChanged()
+#define IRQChanged()
+#endif
 
 byte *VRAM,*VPAGE;                 /* Video RAM              */
 
@@ -1132,7 +1139,7 @@ FMSX_FAST void WrZ80(word A,byte V)
   if(EnWrite[A>>14]) { RAM[A>>13][A&0x1FFF]=V;return; }
 
   /* Switch MegaROM pages */
-  if((A>0x3FFF)&&(A<0xC000)) MapROM(A,V);
+  if((A>0x3FFF)&&(A<0xC000)) { MapROM(A,V);MapChanged(); }
 }
 
 /** InZ80() **************************************************/
@@ -1484,6 +1491,7 @@ case 0xFF: /* Mapper page at C000h */
       EnWrite[J] = 1;
       RAM[I]     = MemMap[3][2][I];
       RAM[I+1]   = MemMap[3][2][I+1];
+      MapChanged();
     }
   }
   return;
@@ -1842,6 +1850,7 @@ void PSlot(register byte V)
   register byte J,I;
   
   if(PSLReg!=V)
+  {
     for(PSLReg=V,J=0;J<4;++J,V>>=2)
     {
       I          = J<<1;
@@ -1851,6 +1860,8 @@ void PSlot(register byte V)
       RAM[I+1]   = MemMap[PSL[J]][SSL[J]][I+1];
       EnWrite[J] = (PSL[J]==3)&&(SSL[J]==2)&&(MemMap[3][2][I]!=EmptyRAM);
     }
+    MapChanged();
+  }
 }
 
 /** SSlot() **************************************************/
@@ -1867,6 +1878,7 @@ void SSlot(register byte V)
   if(!PSL[3]&&((Mode&MSX_MODEL)==MSX_MSX1)) V=0x00;
 
   if(SSLReg[PSL[3]]!=V)
+  {
     for(SSLReg[PSL[3]]=V,J=0;J<4;++J,V>>=2)
     {
       if(PSL[J]==PSL[3])
@@ -1878,6 +1890,8 @@ void SSlot(register byte V)
         EnWrite[J] = (PSL[J]==3)&&(SSL[J]==2)&&(MemMap[3][2][I]!=EmptyRAM);
       }
     }
+    MapChanged();
+  }
 }
 
 /** SetIRQ() *************************************************/
@@ -1888,6 +1902,7 @@ word SetIRQ(register byte IRQ)
 {
   if(IRQ&0x80) IRQPending&=IRQ; else IRQPending|=IRQ;
   CPU.IRequest=IRQPending? INT_IRQ:INT_NONE;
+  IRQChanged();
   return(CPU.IRequest);
 }
 

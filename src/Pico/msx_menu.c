@@ -59,14 +59,14 @@ static int state_slot;
 
 static struct {
     int model, region, ram, vram, joy1, joy2, fmpac;   /* these restart the MSX */
-    int color, frameskip, all_sprites, autofire_a, autofire_b, autospace, fixed_font, cheats, turbo_tape, crt,
+    int color, frameskip, all_sprites, autofire_a, autofire_b, autospace, fixed_font, cheats, turbo_tape, m1_wait, crt,
         crt_strength;
     int audio, volume, welcome, mhz;
 } V;
 
 #define EACH(F) \
     F(model) F(region) F(ram) F(vram) F(joy1) F(joy2) F(fmpac) F(color) F(frameskip) F(all_sprites) F(autofire_a) \
-    F(autofire_b) F(autospace) F(fixed_font) F(cheats) F(turbo_tape) F(crt) F(crt_strength) F(volume) F(welcome)
+    F(autofire_b) F(autospace) F(fixed_font) F(cheats) F(turbo_tape) F(m1_wait) F(crt) F(crt_strength) F(volume) F(welcome)
 
 static void settings_out(void) {
 #define F(f) V.f = g_settings.f;
@@ -171,11 +171,11 @@ static int get_audio(void) {
 }
 static void set_audio(int v) { V.audio = audio_order[v]; }
 
-static const int cpu_mhz[] = {252, 378, 504};
-static const char *const cpu_opts[] = {"252 MHz", "378 MHz", "504 MHz"};
+static const int cpu_mhz[] = {378, 504};
+static const char *const cpu_opts[] = {"378 MHz", "504 MHz"};
 static bool cpu_ok(int v) { return msx_settings_clock_fits(cpu_mhz[v]); }
-static bool cpu_offered(void) { return cpu_ok(0) + cpu_ok(1) + cpu_ok(2) > 1; }
-static int get_cpu(void) { return V.mhz >= 504 ? 2 : V.mhz >= 378 ? 1 : 0; }
+static bool cpu_offered(void) { return cpu_ok(0) + cpu_ok(1) > 1; }
+static int get_cpu(void) { return V.mhz >= 500 ? 1 : 0; }
 static void set_cpu(int v) { V.mhz = cpu_mhz[v]; }
 
 /* fMSX's MAP_* numbers, Auto (MAP_GUESS) first */
@@ -200,6 +200,10 @@ static const si_item_t machine[] = {
     {"Video RAM", SI_RADIO, 0, 4, vram_opts, .var = &V.vram,
      .help = "128K is an MSX2's; SCREEN 7 and 8 need it." RESTARTS},
     {"MSX-MUSIC", SI_BOOL, .var = &V.fmpac, .help = "FM sound, with FMPAC.ROM in /MSX." RESTARTS},
+#if MSX_Z80_CORE
+    {"M1 wait state", SI_BOOL, .var = &V.m1_wait,
+     .help = "A real MSX's processor waits on every opcode: some 15% slower. Off as in fMSX."},
+#endif
 };
 
 static const si_item_t carts[] = {
@@ -262,7 +266,7 @@ static const si_item_t controls[] = {
 };
 
 static const si_item_t system_items[] = {
-    {"CPU clock", SI_RADIO, 0, 2, cpu_opts, cpu_offered, cpu_ok, .get = get_cpu, .set = set_cpu,
+    {"CPU clock", SI_RADIO, 0, 1, cpu_opts, cpu_offered, cpu_ok, .get = get_cpu, .set = set_cpu,
      .help = "The board restarts at it on leaving. If it fails to start, the build's comes back."},
     {"Cheats", SI_BOOL, .var = &V.cheats, .help = "A game's cheats from /MSX/CHEATS, its name with .mcf."},
     {"Welcome screen", SI_BOOL, .var = &V.welcome, .help = "The turning MSX when the board starts."},

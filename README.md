@@ -79,9 +79,8 @@ SCREEN 0 (see [Without PSRAM](#without-psram)).
    [releases](https://github.com/rh1tech/frank-msx/releases). The files are
    named `frank_msx_<board>_<video>_<MHz>_<version>.uf2`. The video is `hdmi`,
    `dvi` (plain DVI for monitors that refuse HDMI; no sound over the cable),
-   `vga`, `composite` (M2) or `cvbs` (PB's one-pin composite). Each comes at
-   252 MHz and at 504 MHz (overclocked); `composite` is 504 MHz only, `cvbs`
-   501 MHz.
+   `vga`, `composite` (M2) or `cvbs` (PB's one-pin composite). All run
+   at 504 MHz, `cvbs` at 501; 378 MHz is a setting.
 2. Hold BOOTSEL, plug the board in and copy the UF2 to the RP2350 drive, or run
    `picotool load -f FILE.uf2`.
 3. Format an SD card as FAT32 or exFAT and make a `/MSX` folder with the BIOS
@@ -142,7 +141,7 @@ with Left and Right; all of it takes effect when the menu closes and is kept in
 
 | Category | Settings |
 |---|---|
-| Machine | model, region, RAM, video RAM, MSX-MUSIC (the MSX restarts on leaving) |
+| Machine | model, region, RAM, video RAM, MSX-MUSIC (the MSX restarts on leaving); M1 wait state: the processor waits a cycle on every opcode, as in a real MSX (off by default, as in fMSX) |
 | Cartridges | what is in the slots, take out, the mapper for the next cartridge (Auto works for most) |
 | Disks | what is in the drives, take out, a new blank disk, copy a drive to a `.dsk` or an `.fdi` |
 | Tape | what is in the recorder, take out, rewind, turbo loaders (for the few games whose loaders bypass the BIOS) |
@@ -154,7 +153,7 @@ with Left and Right; all of it takes effect when the menu closes and is kept in
 A PAL MSX runs at 50 frames a second, an NTSC one at 60, timed by the sound
 output's clock.
 
-The CPU clock (252, 378 or 504 MHz) is applied by restarting the board; the
+The CPU clock (378 or 504 MHz) is applied by restarting the board; the
 clocks a build cannot run are skipped. If the board does not start at the new
 clock, the next start goes back to the image's own clock.
 
@@ -217,6 +216,9 @@ The fMSX emulator core, EMULib and the Z80 emulator in `src/fMSX/`,
 keep their original [fMSX license](LICENSE.fMSX). Marat granted permission
 for this RP2350 port in private correspondence; contact him directly for any
 other redistribution.
+
+The Z80 that runs is [z80-core](https://github.com/rh1tech/z80-core) (`src/z80_core/`, GPL-3.0-or-later), in assembly;
+fMSX's own is a build option (`-DMSX_Z80=FMSX`), without the M1 wait state setting.
 
 Video, sound, storage and input come from
 [frank-sdk](https://github.com/rh1tech/frank-sdk) (MIT; its third-party parts

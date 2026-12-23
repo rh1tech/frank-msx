@@ -16,7 +16,7 @@
 #              cvbs (PB's one-pin composite, 501 MHz)
 #   --console  the board's default unless given (see CMakeLists.txt)
 #   --host     the board's default unless given
-#   --cpu      clk_sys in MHz: 252 (default) or 504; composite always 504
+#   --cpu      clk_sys in MHz: 504 (default) or 378; composite always 504
 #   --model    the MSX at the first start: 1 MSX1, 2 MSX2, 3 MSX2+ (default)
 set -euo pipefail
 
@@ -25,7 +25,7 @@ board=M2
 video=hdmi
 console=
 host=
-cpu=252
+cpu=504
 model=3
 
 usage() { sed -n '9,20p' "$0" | sed 's/^# \{0,1\}//'; }

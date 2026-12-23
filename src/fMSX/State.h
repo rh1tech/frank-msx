@@ -96,6 +96,9 @@ unsigned int SaveState(unsigned char *Buf,unsigned int MaxSize)
   }
 
   /* Write out data structures */
+#ifdef MSX_Z80_CORE
+  Z80Store(&CPU);
+#endif
   SaveSTRUCT(CPU);
   SaveSTRUCT(PPI);
   SaveSTRUCT(VDP);
@@ -126,6 +129,9 @@ unsigned int LoadState(unsigned char *Buf,unsigned int MaxSize)
 
   /* Load hardware state */
   LoadSTRUCT(CPU);
+#ifdef MSX_Z80_CORE
+  Z80Load(&CPU);
+#endif
   LoadSTRUCT(PPI);
   LoadSTRUCT(VDP);
   LoadARRAY(VDPStatus);

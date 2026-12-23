@@ -35,7 +35,7 @@ if(NOT DEFINED FRANK_USB_HOST AND FRANK_BOARD MATCHES "^(M1|M2|PB|OP|NA|NB|TW|OL
     endif()
 endif()
 set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga, composite or cvbs")
-set(MSX_CPU_MHZ "252" CACHE STRING "CPU clock in MHz")
+set(MSX_CPU_MHZ "504" CACHE STRING "CPU clock in MHz: 504 or 378")
 if(FRANK_VIDEO_OUT STREQUAL "cvbs")
     # the one-pin composite (PB): 315 exact; 444 and 501 within 1.1 kHz on
     # the subcarrier (frank-sdk cvbs.c)
@@ -52,7 +52,7 @@ if(MSX_CPU_MHZ GREATER_EQUAL 500)   # 504, and the one-pin composite's 501
 elseif(MSX_CPU_MHZ GREATER_EQUAL 378)
     set(MSX_VREG VREG_VOLTAGE_1_50)
 else()
-    set(MSX_VREG VREG_VOLTAGE_1_10)
+    message(FATAL_ERROR "frank-msx: MSX_CPU_MHZ is 378 at least")
 endif()
 
 # MSX model at the first start (later ones take /MSX/msx.ini): 1 = MSX1,
@@ -81,8 +81,16 @@ set(FMSX_CORE
     src/fMSX/V9938.c
     src/fMSX/Patch.c
     src/fMSX/I8251.c
-    src/Z80/Z80.c
 )
+# The Z80: z80-core (src/z80_core), in assembly, or fMSX's own
+set(MSX_Z80 "CORE" CACHE STRING "Z80: CORE (z80-core) or FMSX")
+if(MSX_Z80 STREQUAL "CORE")
+    list(APPEND FMSX_CORE src/Z80/Z80Core.c src/z80_core/z80.c src/z80_core/z80_run_m33.S src/Z80/z80_wait.S)
+elseif(MSX_Z80 STREQUAL "FMSX")
+    list(APPEND FMSX_CORE src/Z80/Z80.c)
+else()
+    message(FATAL_ERROR "MSX_Z80: CORE or FMSX")
+endif()
 
 # Minimal EMULib: chip emulations, SHA1, MCF and Sound (InitSound etc.).
 # The host audio functions (InitAudio, WriteAudio...) live in src/Pico.
@@ -148,8 +156,11 @@ if(FRANK_VIDEO_OUT STREQUAL "hdmi" AND NOT FRANK_HDMI_BACKEND MATCHES "pio|murm"
 endif()
 
 target_include_directories(frank-msx PRIVATE
-    src src/fMSX src/Z80 src/EMULib src/Pico src/ui
+    src src/fMSX src/Z80 src/EMULib src/Pico src/ui src/z80_core
 )
+if(MSX_Z80 STREQUAL "CORE")
+    target_compile_definitions(frank-msx PRIVATE MSX_Z80_CORE=1 Z80_CONFIG_H="z80_config.h")
+endif()
 target_compile_definitions(frank-msx PRIVATE
     FRANK_CPU_MHZ=${MSX_CPU_MHZ} FRANK_VREG=${MSX_VREG}
     FRANK_MSX_VERSION="${FRANK_MSX_VERSION_STR}"

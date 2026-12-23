@@ -159,8 +159,8 @@ const char *msx_settings_audio_name(void) {
  * boot at that clock is under way; a boot that never reached the MSX (a
  * hang, the watchdog) leaves it there, and the next boot goes back to the
  * image's own clock. */
-static const int CPU_CLOCKS[] = { 252, 378, 504 };
-#define CPU_CLOCK_COUNT 3
+static const int CPU_CLOCKS[] = { 378, 504 };
+#define CPU_CLOCK_COUNT 2
 static int cpu_pick;        /* the clock chosen in the menu */
 static int clock_failed;
 
@@ -173,7 +173,7 @@ bool msx_settings_clock_fits(int mhz) {
 #if FRANK_VIDEO_OUT_CVBS
     return mhz == FRANK_CPU_MHZ;   /* on the subcarrier: the build's only */
 #endif
-    if (mhz != 252 && mhz != 378 && mhz != 504) return false;
+    if (mhz != 378 && mhz != 504) return false;
 #if FRANK_VIDEO_OUT_COMPOSITE
     if (mhz != 504) return false;
 #endif
@@ -209,7 +209,7 @@ bool msx_settings_boot_clock(void) {
         return false;   /* no way to undo a bad clock: stay */
     }
     const int mhz = g_settings.cpu_mhz;
-    const unsigned vreg = mhz >= 504 ? VREG_VOLTAGE_1_65 : mhz >= 378 ? VREG_VOLTAGE_1_50 : VREG_VOLTAGE_1_10;
+    const unsigned vreg = mhz >= 504 ? VREG_VOLTAGE_1_65 : VREG_VOLTAGE_1_50;
 #ifdef FRANK_FLASH_RXDELAY
     const int rx = mhz == FRANK_BOARD_CPU_MHZ ? FRANK_FLASH_RXDELAY : -1;
 #else
@@ -238,7 +238,7 @@ int msx_settings_clock_failed(void) { return clock_failed; }
 
 void msx_settings_clock_restart(void) {
     /* the image's own clock is stored as "none", so a 504 MHz image
-     * flashed later runs at 504, not at a 252 saved here */
+     * flashed later runs at 504, not at a clock saved here */
     g_settings.cpu_mhz = cpu_pick == FRANK_CPU_MHZ ? 0 : (uint16_t)cpu_pick;
     g_settings.clock_try = 0;
     msx_settings_save();
@@ -472,6 +472,10 @@ void msx_settings_apply_visual(void) {
     msx_tape_set_waveform_enabled(g_settings.turbo_tape != 0);
 
     msx_video_set_crt(g_settings.crt, g_settings.crt_strength);
+
+#if MSX_Z80_CORE
+    Z80Wait(g_settings.m1_wait);
+#endif
 }
 
 /* ---- compose + apply ------------------------------------------------- */
@@ -606,6 +610,7 @@ static const ini_field_t INI_FIELDS[] = {
     { "fmpac",        &g_settings.fmpac,       2  },
     { "cheats",       &g_settings.cheats,      2  },
     { "turbo_tape",   &g_settings.turbo_tape,  2  },
+    { "m1_wait",      &g_settings.m1_wait,     2  },
     { "crt",          &g_settings.crt,         3  },
     { "crt_strength", &g_settings.crt_strength, 11 },
     { "welcome",      &g_settings.welcome,     2  },
@@ -645,7 +650,7 @@ bool msx_settings_load(void) {
         int handled = 0;
         if (strcmp(key, "cpu") == 0) {
             long v = strtol(val, NULL, 10);
-            g_settings.cpu_mhz = (v == 252 || v == 378 || v == 504) ? (uint16_t)v : 0;
+            g_settings.cpu_mhz = (v == 378 || v == 504) ? (uint16_t)v : 0;
             ++applied;
             continue;
         }

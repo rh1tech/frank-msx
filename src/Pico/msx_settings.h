@@ -39,7 +39,7 @@ typedef enum {
     MSX_SETTING_FIXEDFONT,    /* Off / On                    (live)      */
     MSX_SETTING_FMPAC,        /* Off / On (MSX-MUSIC ROM)    (needs reset)*/
     MSX_SETTING_CHEATS,       /* Off / On                    (live)      */
-    MSX_SETTING_CPU,          /* 252 / 378 / 504 MHz      (board restart)*/
+    MSX_SETTING_CPU,          /* 378 / 504 MHz            (board restart)*/
     MSX_SETTING_COUNT
 } msx_setting_id_t;
 
@@ -98,6 +98,8 @@ typedef struct {
                           * and exposed only on the F11 tape slot page. */
     uint8_t crt;         /* the CRT look: 0 off, 1 scanlines, 2 aperture grille */
     uint8_t crt_strength;/* 0..10: how dark its lines are */
+    uint8_t m1_wait;     /* 0/1 — a wait state on every opcode fetch, as a real MSX has;
+                          * fMSX leaves it out. z80-core only */
     uint8_t welcome;     /* 0/1 — the welcome screen at power-on */
     uint16_t cpu_mhz;    /* saved CPU clock; 0: the image's own */
     uint8_t  clock_try;  /* 1 while a boot at cpu_mhz is under way */

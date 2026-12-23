@@ -1,0 +1,3 @@
+z80-core (https://github.com/rh1tech/z80-core, GPL-3.0-or-later), unchanged (the version
+after commit f112411, with Z80_LIVE, Z80_ALIGN4 and Z80_RUN_NAME): include/ and src/ in one folder. Configured by ../Z80/z80_config.h, used by
+../Z80/Z80Core.c.

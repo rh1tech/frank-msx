@@ -182,6 +182,19 @@ word LoopZ80(register Z80 *R);
 void JumpZ80(word PC);
 #endif
 
+#ifdef MSX_Z80_CORE
+/** frank-msx: z80-core (Z80Core.c) **************************/
+/** Z80Map(): the memory map has changed. Z80Line(): so has **/
+/** IRequest. Z80Store(), Z80Load(): the registers to and   **/
+/** from R, which does not have them while the CPU runs.    **/
+/*************************************************************/
+void Z80Map(void);
+void Z80Line(word Request);
+void Z80Store(Z80 *R);
+void Z80Load(const Z80 *R);
+void Z80Wait(int on);      /* a wait on every opcode fetch: z80_wait.S */
+#endif
+
 #ifdef __cplusplus
 }
 #endif
