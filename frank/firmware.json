@@ -17,61 +17,61 @@
     "en": {
       "excerpt": "An MSX, MSX2 or MSX2+ on one chip.",
       "summary": "An MSX, MSX2 or MSX2+ on one chip. Based on fMSX.",
-      "history": "MSX was an open 8-bit standard introduced by Microsoft Japan and ASCII Corporation in 1983, designed so any manufacturer could ship a compatible machine. The platform thrived through three generations — MSX, MSX2 and MSX2+ — across Japan, Korea, the Netherlands, Brazil and the Soviet bloc, where it became one of the few capitalist computer architectures available behind the Iron Curtain. Konami and Hudson Soft published a parade of classics for it: Metal Gear, Castlevania, Bomberman, Parodius, Snatcher. frank-msx packs all three generations into one firmware via the long-running fMSX core.",
+      "history": "MSX was a standard, not a single computer: from 1983 anyone could build one, and Sony, Yamaha, Philips and many others did. It was popular in Japan, the Netherlands, Spain and Brazil, and Soviet schools had classes of Yamaha MSX machines. The first Metal Gear came out on the MSX2.",
       "highlights": [
-        "MSX1, MSX2, and MSX2+ support; up to 512 KB RAM and 512 KB VRAM in PSRAM.",
-        "V9938 / V9958 VDP, AY-3-8910 PSG, Konami SCC+, YM2413 OPLL, WD1793 floppy.",
-        "HDMI (PIO and HSTX), VGA (HSTX), and software composite PAL/NTSC output.",
-        "PS/2 keyboard and mouse, NES/SNES gamepads, optional USB HID stack.",
-        "Cassette (.CAS) loading, MegaROM mappers with manual override, six save-state slots per ROM."
+        "Up to 512 KB of memory and 512 KB of video memory.",
+        "Cartridges, two floppy drives (.dsk) and cassettes (.cas).",
+        "Sound of the PSG, Konami SCC and YM2413 chips.",
+        "HDMI, VGA or a TV, depending on the board.",
+        "USB or PS/2 keyboard; NES, SNES and USB gamepads."
       ]
     },
     "ru": {
       "excerpt": "MSX, MSX2 или MSX2+ на одном чипе.",
       "summary": "MSX, MSX2 или MSX2+ на одном чипе. В основе fMSX.",
-      "history": "MSX — открытый 8-битный стандарт, представленный компаниями Microsoft Japan и ASCII Corporation в 1983 году. Архитектура позволяла любому производителю выпускать совместимый компьютер. Платформа прошла три поколения — MSX, MSX2 и MSX2+ — и получила распространение в Японии, Корее, Нидерландах, Бразилии и странах соцлагеря, где стала одной из немногих доступных западных архитектур. Для MSX был выпущен ряд классических игр от Konami и Hudson Soft, в том числе Metal Gear, Castlevania, Bomberman, Parodius и Snatcher. Прошивка frank-msx обеспечивает поддержку всех трёх поколений в одной сборке на основе ядра fMSX.",
+      "history": "MSX — это не один компьютер, а стандарт: с 1983 года такие машины мог делать кто угодно, и их выпускали Sony, Yamaha, Philips и многие другие. Их любили в Японии, Нидерландах, Испании и Бразилии, а в советских школах стояли целые классы «Ямах». Первая Metal Gear вышла на MSX2.",
       "highlights": [
-        "Поддержка MSX1, MSX2 и MSX2+; до 512 КБ оперативной памяти и 512 КБ VRAM, размещённых в PSRAM.",
-        "Эмуляция VDP V9938 и V9958, PSG AY-3-8910, Konami SCC+, OPLL YM2413, контроллера дисковода WD1793.",
-        "Вывод изображения по HDMI (PIO и HSTX), VGA (HSTX) и программному композиту PAL/NTSC.",
-        "Поддержка PS/2-клавиатуры и мыши, NES- и SNES-геймпадов, опциональный USB HID-стек.",
-        "Загрузка кассет (.CAS), MegaROM-мапперы с возможностью ручного выбора, шесть слотов сохранений на каждый ROM."
+        "До 512 КБ памяти и 512 КБ видеопамяти.",
+        "Картриджи, два дисковода (.dsk) и кассеты (.cas).",
+        "Звук чипов PSG, Konami SCC и YM2413.",
+        "HDMI, VGA или телевизор — смотря какая плата.",
+        "Клавиатура USB или PS/2; геймпады NES, SNES и USB."
       ]
     },
     "uk": {
       "excerpt": "MSX, MSX2 або MSX2+ на одному чипі.",
       "summary": "MSX, MSX2 або MSX2+ на одному чипі. В основі fMSX.",
-      "history": "MSX — відкритий 8-бітний стандарт, представлений компаніями Microsoft Japan та ASCII Corporation 1983 року. Архітектура дозволяла будь-якому виробнику випускати сумісний комп’ютер. Платформа пройшла три покоління — MSX, MSX2 та MSX2+ — і отримала поширення в Японії, Кореї, Нідерландах, Бразилії та країнах соцтабору, де стала однією з небагатьох доступних західних архітектур. Для MSX було випущено низку класичних ігор від Konami та Hudson Soft, зокрема Metal Gear, Castlevania, Bomberman, Parodius та Snatcher. Прошивка frank-msx забезпечує підтримку всіх трьох поколінь в одній збірці на основі ядра fMSX.",
+      "history": "MSX — це не один комп’ютер, а стандарт: із 1983 року такі машини міг робити будь-хто, і їх випускали Sony, Yamaha, Philips та багато інших. Їх любили в Японії, Нідерландах, Іспанії та Бразилії, а в радянських школах стояли цілі класи «Ямах». Перша Metal Gear вийшла на MSX2.",
       "highlights": [
-        "Підтримка MSX1, MSX2 та MSX2+; до 512 КБ оперативної пам’яті та 512 КБ VRAM, розміщених у PSRAM.",
-        "Емуляція VDP V9938 та V9958, PSG AY-3-8910, Konami SCC+, OPLL YM2413, контролера дисковода WD1793.",
-        "Виведення зображення по HDMI (PIO та HSTX), VGA (HSTX) та програмним композитом PAL/NTSC.",
-        "Підтримка PS/2-клавіатури та миші, NES- і SNES-геймпадів, опціональний USB HID-стек.",
-        "Завантаження касет (.CAS), MegaROM-маппери з можливістю ручного вибору, шість слотів збережень на кожен ROM."
+        "До 512 КБ пам’яті та 512 КБ відеопам’яті.",
+        "Картриджі, два дисководи (.dsk) і касети (.cas).",
+        "Звук чипів PSG, Konami SCC і YM2413.",
+        "HDMI, VGA або телевізор — залежно від плати.",
+        "Клавіатура USB або PS/2; геймпади NES, SNES і USB."
       ]
     },
     "be": {
       "excerpt": "MSX, MSX2 або MSX2+ на адным чыпе.",
       "summary": "MSX, MSX2 або MSX2+ на адным чыпе. У аснове fMSX.",
-      "history": "MSX — адкрыты 8-бітны стандарт, прадстаўлены кампаніямі Microsoft Japan і ASCII Corporation у 1983 годзе. Архітэктура дазваляла любому вытворцу выпускаць сумяшчальны кампутар. Платформа прайшла тры пакаленні — MSX, MSX2 і MSX2+ — і атрымала распаўсюджванне ў Японіі, Карэі, Нідэрландах, Бразіліі і краінах сацлагера, дзе стала адной з нямногіх даступных заходніх архітэктур. Для MSX быў выпушчаны шэраг класічных гульняў ад Konami і Hudson Soft, у тым ліку Metal Gear, Castlevania, Bomberman, Parodius і Snatcher. Прашыўка frank-msx забяспечвае падтрымку ўсіх трох пакаленняў у адной зборцы на аснове ядра fMSX.",
+      "history": "MSX — гэта не адзін камп’ютар, а стандарт: з 1983 года такія машыны мог рабіць хто заўгодна, і іх выпускалі Sony, Yamaha, Philips і многія іншыя. Іх любілі ў Японіі, Нідэрландах, Іспаніі і Бразіліі, а ў савецкіх школах стаялі цэлыя класы «Ямах». Першая Metal Gear выйшла на MSX2.",
       "highlights": [
-        "Падтрымка MSX1, MSX2 і MSX2+; да 512 КБ аператыўнай памяці і 512 КБ VRAM, размешчаных у PSRAM.",
-        "Эмуляцыя VDP V9938 і V9958, PSG AY-3-8910, Konami SCC+, OPLL YM2413, кантролера дыскавода WD1793.",
-        "Вывад выявы па HDMI (PIO і HSTX), VGA (HSTX) і праграмным кампазітам PAL/NTSC.",
-        "Падтрымка PS/2-клавіятуры і мышы, NES- і SNES-геймпадаў, апцыянальны USB HID-стэк.",
-        "Загрузка касет (.CAS), MegaROM-маперы з магчымасцю ручнога выбару, шэсць слотаў захаванняў на кожны ROM."
+        "Да 512 КБ памяці і 512 КБ відэапамяці.",
+        "Картрыджы, два дыскаводы (.dsk) і касеты (.cas).",
+        "Гук чыпаў PSG, Konami SCC і YM2413.",
+        "HDMI, VGA або тэлевізар — у залежнасці ад платы.",
+        "Клавіятура USB або PS/2; геймпады NES, SNES і USB."
       ]
     },
     "de": {
       "excerpt": "Ein MSX, MSX2 oder MSX2+ auf einem Chip.",
       "summary": "Ein MSX, MSX2 oder MSX2+ auf einem Chip. Basiert auf fMSX.",
-      "history": "MSX war ein offener 8-Bit-Standard, den Microsoft Japan und ASCII Corporation 1983 vorstellten — entworfen, damit jeder Hersteller einen kompatiblen Rechner anbieten konnte. Die Plattform hielt sich über drei Generationen — MSX, MSX2 und MSX2+ — in Japan, Korea, den Niederlanden, Brasilien und im Ostblock, wo sie zu den wenigen kapitalistischen Computer-Architekturen hinter dem Eisernen Vorhang gehörte. Konami und Hudson Soft veröffentlichten dafür eine Reihe von Klassikern: Metal Gear, Castlevania, Bomberman, Parodius, Snatcher. frank-msx bündelt alle drei Generationen über den langjährigen fMSX-Kern in einer Firmware.",
+      "history": "MSX war kein einzelner Computer, sondern ein Standard: Ab 1983 durfte jeder einen bauen, und Sony, Yamaha, Philips und viele andere taten es. Beliebt war er in Japan, den Niederlanden, Spanien und Brasilien. Das erste Metal Gear erschien auf dem MSX2.",
       "highlights": [
-        "Unterstützung für MSX1, MSX2 und MSX2+; bis zu 512 KB RAM und 512 KB VRAM im PSRAM.",
-        "V9938- / V9958-VDP, AY-3-8910-PSG, Konami SCC+, YM2413-OPLL, WD1793-Floppy-Controller.",
-        "Bildausgabe über HDMI (PIO und HSTX), VGA (HSTX) und Software-Composite PAL/NTSC.",
-        "PS/2-Tastatur und -Maus, NES-/SNES-Gamepads, optionaler USB-HID-Stack.",
-        "Cassette-Laden (.CAS), MegaROM-Mapper mit manueller Auswahl, sechs Speicherstand-Slots pro ROM."
+        "Bis zu 512 KB Speicher und 512 KB Videospeicher.",
+        "Steckmodule, zwei Diskettenlaufwerke (.dsk) und Kassetten (.cas).",
+        "Klang der Chips PSG, Konami SCC und YM2413.",
+        "HDMI, VGA oder Fernseher, je nach Platine.",
+        "Tastatur über USB oder PS/2; NES-, SNES- und USB-Gamepads."
       ]
     }
   },
