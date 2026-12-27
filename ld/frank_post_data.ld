@@ -5,7 +5,7 @@
  * shown and loaded again from its copy in flash afterwards
  * (src/Pico/msx_mem.c).
  * SPDX-License-Identifier: GPL-3.0-or-later */
-    .emu_text : {
+    .emu_text : ALIGN(4) SUBALIGN(4) {   /* no gap that flash does not have: crt0 copies .data and this in one go */
         . = ALIGN(4);
         __emu_text_start__ = .;
         *(.emu_text*)

@@ -41,6 +41,7 @@ extern void *frank_sram_malloc(size_t n);
 static struct {
     uint8_t *p;
     size_t n;
+    size_t rows_n;   /* of it, for rows: less than n where its tail is PIO HDMI's tables, which has to be put aside too */
 } reg[MAX_REG];
 static int nreg;
 static uint8_t *rows[ROWS];   /* read by the line interrupt */
@@ -54,7 +55,7 @@ void msx_mem_add(void *p, size_t n) {
     for (int i = 0; i < nreg; i++)
         if (reg[i].p == p) return;
     reg[nreg].p = p;
-    reg[nreg].n = n;
+    reg[nreg].n = reg[nreg].rows_n = n;
     nreg++;
 }
 
@@ -63,11 +64,12 @@ void msx_mem_init(void) {
         size_t n;
         uint8_t *f = msx_video_frame(i, &n);
         if (!f) continue;
-        if (i == 2 && !spare && !strcmp(frank_video_backend(), "pio") && n > SPARE) {
-            n -= SPARE;
-            spare = f + n;
-        }
+        const int at = nreg;
         msx_mem_add(f, n);
+        if (i == 2 && !spare && !strcmp(frank_video_backend(), "pio") && n > SPARE && nreg > at) {
+            reg[at].rows_n -= SPARE;
+            spare = f + n - SPARE;
+        }
     }
     msx_mem_add(MCFEntries, sizeof MCFEntries);
     msx_mem_add(CheatCodes, sizeof CheatCodes);
@@ -85,7 +87,7 @@ void *msx_mem_spare(size_t *n) {
 static bool build_rows(void) {
     int y = 0;
     for (int i = 0; i < nreg && y < ROWS; i++)
-        for (size_t o = 0; o + ROW <= reg[i].n && y < ROWS; o += ROW) rows[y++] = reg[i].p + o;
+        for (size_t o = 0; o + ROW <= reg[i].rows_n && y < ROWS; o += ROW) rows[y++] = reg[i].p + o;
     const size_t code = (size_t)(__emu_text_end__ - __emu_text_start__);
     for (size_t o = 0; o + ROW <= code && y < ROWS; o += ROW) rows[y++] = __emu_text_start__ + o;
     if (y < ROWS) {

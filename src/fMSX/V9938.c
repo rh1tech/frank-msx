@@ -168,6 +168,16 @@ static int  PPL[4]  = { 256,512,512,256 };
 static int  VdpOpsCnt=1;
 static void (*VdpEngine)(void)=0;
 
+/** ResetVDP() ***********************************************/
+/** Drop the active operation, if any: it would go on       **/
+/** writing to the VRAM of the machine just reset.          **/
+/*************************************************************/
+void ResetVDP(void)
+{
+  VdpEngine=0;
+  VdpOpsCnt=1;
+}
+
                       /*  SprOn SprOn SprOf SprOf */
                       /*  ScrOf ScrOn ScrOf ScrOn */
 static int srch_timing[8]={ 818, 1025,  818,  830,   /* ntsc */

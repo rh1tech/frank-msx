@@ -222,6 +222,10 @@ other redistribution.
 The Z80 that runs is [z80-core](https://github.com/rh1tech/z80-core) (`src/z80_core/`, GPL-3.0-or-later), in assembly;
 fMSX's own is a build option (`-DMSX_Z80=FMSX`), without the M1 wait state setting.
 
+As an exception to the GPL, section 7: our code and z80-core may be combined
+with fMSX, EMULib and its Z80 here, and the result may be distributed, each part
+under its own licence. The firmware is free of charge and for non-commercial use.
+
 Video, sound, storage and input come from
 [frank-sdk](https://github.com/rh1tech/frank-sdk) (MIT; its third-party parts
 keep their own licences, listed there).

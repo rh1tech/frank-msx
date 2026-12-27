@@ -16,7 +16,7 @@
 
 #include "ui_core.h"
 
-#define CARD_W 336
+#define CARD_W (text_is_crisp() ? 400 : 336)   /* composite's letters are wider */
 #define CARD_X ((640 - CARD_W) / 2)
 #define ITEM_H 30
 
@@ -76,7 +76,7 @@ static void draw_card(int sel, const char *note) {
     memcpy(ui_back, ui_bg, GFX_W * GFX_H);
     gfx_target(ui_back);
     const int y0 = (GFX_H - CARD_H) / 2, rx = CARD_X + CARD_W - 28;
-    gfx_shadow(CARD_X, y0 + 8, CARD_W, CARD_H, 2, 16, 12, RAMP_SHADOW);
+    if (ui_hal_shadow()) gfx_shadow(CARD_X, y0 + 8, CARD_W, CARD_H, 2, 16, 12, RAMP_SHADOW);
     gfx_fill(CARD_X, y0, CARD_W, CARD_H, C_WHITE);
     gfx_fill(CARD_X + 3, y0 + 3, CARD_W - 6, CARD_H - 6, C_BG);
     pix_draw_center(GFX_W / 2, y0 + 20, "PAUSED", 3, C_WHITE, NULL, C_BLACK);

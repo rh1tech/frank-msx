@@ -1019,6 +1019,7 @@ int ResetMSX(int NewMode,int NewRAMPages,int NewVRAMPages)
   Reset1793(&FDC,FDD,WD1793_KEEP);
 
   /* Reset VDP */
+  ResetVDP();
   memcpy(VDP,VDPInit,sizeof(VDP));
   memcpy(VDPStatus,VDPSInit,sizeof(VDPStatus));
 

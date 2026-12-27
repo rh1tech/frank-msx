@@ -109,6 +109,10 @@ void ResetZ80(Z80 *R) {
     R->IRequest = INT_NONE;
     R->IBackup = 0;
     Z80Load(R);
+    /* the slots are the reset machine's: RunZ80() looks at line 192 only, and a
+     * reset makes the line 0. With the old ones a reset in the middle of the
+     * BIOS's start-up (another slot at 0000h) ran from there, into nothing */
+    Z80Map();
 }
 
 FMSX_FAST word RunZ80(Z80 *R) {

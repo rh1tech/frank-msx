@@ -35,4 +35,9 @@ byte VDPDraw(register byte Op);
 /*************************************************************/
 void LoopVDP(void);
 
+/** ResetVDP() ***********************************************/
+/** Drop the active operation, if any (the MSX is reset).   **/
+/*************************************************************/
+void ResetVDP(void);
+
 #endif /* V9938_H */

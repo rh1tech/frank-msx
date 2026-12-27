@@ -205,7 +205,7 @@ static bool where_to(msxf_kind_t k, browser_pick_t *pick) {
     const way_t *ways = k == MSXF_CART ? carts : disks;
     const int n = k == MSXF_CART ? 2 : 3, w = 288, h = 58 + n * 30 + 12, x = (GFX_W - w) / 2, y = (GFX_H - h) / 2;
     gfx_target(ui_back);
-    gfx_shadow(x, y + 8, w, h, 2, 16, 12, RAMP_SHADOW);
+    if (ui_hal_shadow()) gfx_shadow(x, y + 8, w, h, 2, 16, 12, RAMP_SHADOW);
     int at = 0;
     for (;;) {
         gfx_target(ui_back);
