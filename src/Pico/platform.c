@@ -811,9 +811,9 @@ static void poll_inputs(void) {
     uint8_t buttons;
     if (frank_input_mouse(&dx, &dy, &wheel, &buttons)) {
         /* MSX.c takes old - new: a positive offset is left or up, as an
-         * MSX mouse sends it (frank-sdk: +x right, +y down) */
+         * MSX mouse sends it (frank-sdk: +x right, +y up) */
         s_mouse_x = (uint8_t)(s_mouse_x + clamp_delta(dx));
-        s_mouse_y = (uint8_t)(s_mouse_y + clamp_delta(dy));
+        s_mouse_y = (uint8_t)(s_mouse_y - clamp_delta(dy));
         s_mouse_buttons = buttons & 0x03;
     }
 }
