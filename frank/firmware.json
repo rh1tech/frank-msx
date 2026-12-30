@@ -8,7 +8,7 @@
     "Mikhail Matveev",
     "fMSX"
   ],
-  "psram": "required",
+  "psram": "optional",
   "audio": [
     "PWM",
     "I2S"
